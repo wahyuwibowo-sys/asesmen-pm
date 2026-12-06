@@ -18,10 +18,10 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -52,9 +52,10 @@ interface GuruDashboardProps {
   }) => string;
   onEnsureClass?: (className: string) => void;
   onOpenEditor: (pkgId: string) => void;
-  onOpenGenerator?: (
+  onOpenInputSoal?: (
     pkgId?: string,
-    preset?: { subjectId?: string; kelasTarget?: string }
+    preset?: { subjectId?: string; kelasTarget?: string },
+    mode?: 'form' | 'bulk' | 'ai'
   ) => void;
   onOpenMonitoring: (pkgId: string, kelasFilter?: string) => void;
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', title: string, description?: string) => void;
@@ -81,7 +82,7 @@ export const GuruDashboard: React.FC<GuruDashboardProps> = ({
   onEnsureSubject,
   onEnsureClass,
   onOpenEditor,
-  onOpenGenerator,
+  onOpenInputSoal,
   onOpenMonitoring,
   onNotify,
 }) => {
@@ -1101,20 +1102,35 @@ export const GuruDashboard: React.FC<GuruDashboardProps> = ({
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {onOpenGenerator && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenGenerator(undefined, {
-                            subjectId: activeTeam.subjectId,
-                            kelasTarget: activeTeam.kelasTarget,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl whitespace-nowrap"
-                      >
-                        <Sparkles className="w-4 h-4 text-teal-600" />
-                        Generate Soal TP
-                      </button>
+                    {onOpenInputSoal && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenInputSoal(undefined, {
+                              subjectId: activeTeam.subjectId,
+                              kelasTarget: activeTeam.kelasTarget,
+                            }, 'form')
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl whitespace-nowrap"
+                        >
+                          <FilePlus2 className="w-4 h-4 text-teal-600" />
+                          Input Soal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenInputSoal(undefined, {
+                              subjectId: activeTeam.subjectId,
+                              kelasTarget: activeTeam.kelasTarget,
+                            }, 'ai')
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-xl whitespace-nowrap"
+                        >
+                          <Wand2 className="w-4 h-4" />
+                          Generator AI
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -1428,15 +1444,25 @@ export const GuruDashboard: React.FC<GuruDashboardProps> = ({
               onChange={handleImportPackageJson}
               className="hidden"
             />
-            {onOpenGenerator && (
-              <button
-                type="button"
-                onClick={() => onOpenGenerator()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors whitespace-nowrap"
-              >
-                <Sparkles className="w-4 h-4 text-teal-600" />
-                Generator Soal TP
-              </button>
+            {onOpenInputSoal && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenInputSoal(undefined, undefined, 'form')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-4 h-4 text-teal-600" />
+                  Input Soal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenInputSoal(undefined, undefined, 'ai')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <Wand2 className="w-4 h-4" />
+                  Generator AI
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -1459,7 +1485,7 @@ export const GuruDashboard: React.FC<GuruDashboardProps> = ({
                 Belum ada ruang kelas pada filter ini
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                Buat paket baru untuk kelas pilihan Anda atau gunakan Generator Soal TP.
+                Buat paket baru untuk kelas pilihan Anda atau gunakan menu Input Soal.
               </p>
               <button
                 type="button"

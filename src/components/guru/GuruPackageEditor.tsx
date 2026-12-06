@@ -3,12 +3,13 @@ import {
   ArrowLeft,
   CheckSquare,
   Download,
+  FilePlus2,
   FileText,
   Layers,
   Plus,
   Save,
-  Sparkles,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import {
   generateId,
@@ -30,7 +31,7 @@ interface GuruPackageEditorProps {
   subject?: Subject;
   onSave: (updated: AssessmentPackage) => void;
   onBack: () => void;
-  onOpenGenerator?: (pkgId: string) => void;
+  onOpenInputSoal?: (pkgId: string, mode?: 'form' | 'bulk' | 'ai') => void;
   onNotify: (type: 'success' | 'error' | 'warning' | 'info', title: string, description?: string) => void;
 }
 
@@ -563,7 +564,7 @@ export const GuruPackageEditor: React.FC<GuruPackageEditorProps> = ({
   subject,
   onSave,
   onBack,
-  onOpenGenerator,
+  onOpenInputSoal,
   onNotify,
 }) => {
   const [draft, setDraft] = useState<AssessmentPackage>(() => structuredClone(pkg));
@@ -791,15 +792,25 @@ export const GuruPackageEditor: React.FC<GuruPackageEditorProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onOpenGenerator && (
-            <button
-              type="button"
-              onClick={() => onOpenGenerator(draft.id)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl whitespace-nowrap"
-            >
-              <Sparkles className="w-4 h-4 text-teal-600" />
-              Generator Soal TP
-            </button>
+          {onOpenInputSoal && (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenInputSoal(draft.id, 'form')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl whitespace-nowrap"
+              >
+                <FilePlus2 className="w-4 h-4 text-teal-600" />
+                Input Soal
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenInputSoal(draft.id, 'ai')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] rounded-xl whitespace-nowrap"
+              >
+                <Wand2 className="w-4 h-4 text-teal-300" />
+                Generator AI
+              </button>
+            </>
           )}
           <button
             type="button"

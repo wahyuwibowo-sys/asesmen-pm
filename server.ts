@@ -1,9 +1,9 @@
+import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
 
 dotenv.config({ override: false });
 for (const envFile of ['.env.local', '.env']) {
@@ -26,293 +26,23 @@ import {
   verifyFirebaseAdminIdToken,
   verifySessionToken,
 } from './serverStore.ts';
-import type { AppDatabase, AssessmentPackage, StudentAttempt, Subject } from './src/types.ts';
+import { generateId } from './src/data/seedData.ts';
+import type {
+  AppDatabase,
+  AssessmentPackage,
+  FormativeConfig,
+  InitialQuestion,
+  QuestionType,
+  StudentAttempt,
+  Subject,
+  SumatifQuestion,
+} from './src/types.ts';
 
 const META_URL = typeof import.meta !== 'undefined' ? import.meta.url : undefined;
 const __dirname = META_URL ? path.dirname(fileURLToPath(META_URL)) : process.cwd();
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
-
-interface StageQuestionCounts {
-  pg?: number;
-  pgk?: number;
-  bsm?: number;
-  jodoh?: number;
-  uraian?: number;
-}
-
-interface GenerateAssessmentBody {
-  subjectName?: string;
-  kelasTarget?: string;
-  topic?: string;
-  learningObjectives?: string;
-  difficulty?: string;
-  includeInitial?: boolean;
-  initialCount?: number;
-  initialCounts?: StageQuestionCounts;
-  includeFormative?: boolean;
-  includeFormativeCase?: boolean;
-  formativeCounts?: StageQuestionCounts;
-  includeSumatif?: boolean;
-  sumatifCounts?: StageQuestionCounts;
-}
-
-function resolveGeminiApiKey(): string | null {
-  const candidates = [
-    process.env.GEMINI_API_KEY,
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-    process.env.GOOGLE_API_KEY,
-    process.env.API_KEY,
-  ];
-  for (const raw of candidates) {
-    if (!raw) continue;
-    const cleaned = raw.trim().replace(/^["']|["']$/g, '');
-    if (
-      cleaned &&
-      cleaned !== 'MY_GEMINI_API_KEY' &&
-      cleaned !== 'YOUR_API_KEY' &&
-      !cleaned.startsWith('MY_')
-    ) {
-      return cleaned;
-    }
-  }
-  return null;
-}
-
-class MissingApiKeyError extends Error {
-  status = 500;
-  code = 'MISSING_GEMINI_API_KEY';
-  constructor() {
-    super(
-      'GEMINI_API_KEY belum terpasang atau masih bernilai placeholder pada server. Silakan periksa dan pilih kunci API pada panel Settings > Secrets (atau Environment Variables pada layanan hosting server).'
-    );
-    this.name = 'MissingApiKeyError';
-  }
-}
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = resolveGeminiApiKey();
-  if (!apiKey) {
-    throw new MissingApiKeyError();
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-function clampCounts(counts?: StageQuestionCounts, fallbackPg = 0) {
-  return {
-    pg: Math.min(20, Math.max(0, Math.floor(Number(counts?.pg ?? fallbackPg) || 0))),
-    pgk: Math.min(10, Math.max(0, Math.floor(Number(counts?.pgk ?? 0) || 0))),
-    bsm: Math.min(10, Math.max(0, Math.floor(Number(counts?.bsm ?? 0) || 0))),
-    jodoh: Math.min(10, Math.max(0, Math.floor(Number(counts?.jodoh ?? 0) || 0))),
-    uraian: Math.min(10, Math.max(0, Math.floor(Number(counts?.uraian ?? 0) || 0))),
-  };
-}
-
-interface GeneratedQuestionRaw {
-  type?: string;
-  prompt?: string;
-  points?: number;
-  options?: string[];
-  correctIndex?: number;
-  correctIndices?: number[];
-  statements?: Array<{ text?: string; isTrue?: boolean }>;
-  matchingPairs?: Array<{ leftText?: string; rightText?: string }>;
-  keywords?: string[];
-  rubricHint?: string;
-}
-
-function sanitizeBucketItems(
-  rawList: unknown,
-  forcedType: 'pg' | 'pgk' | 'bsm' | 'jodoh' | 'uraian',
-  defaultPoints: number
-): GeneratedQuestionRaw[] {
-  if (!Array.isArray(rawList)) return [];
-  return rawList
-    .filter((item): item is GeneratedQuestionRaw => Boolean(item && typeof item === 'object'))
-    .map((item) => ({
-      ...item,
-      type: forcedType,
-      prompt: typeof item.prompt === 'string' && item.prompt.trim()
-        ? item.prompt.trim()
-        : `Pertanyaan ${forcedType.toUpperCase()}`,
-      points: Math.max(1, Math.round(Number(item.points) || defaultPoints)),
-    }));
-}
-
-function rebalanceSumatifPoints(items: GeneratedQuestionRaw[]): GeneratedQuestionRaw[] {
-  if (items.length === 0) return items;
-  const weightByType: Record<string, number> = {
-    pg: 10,
-    pgk: 12,
-    bsm: 12,
-    jodoh: 14,
-    uraian: 18,
-  };
-  const weights = items.map((it) => weightByType[it.type || 'pg'] || 10);
-  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || items.length;
-  let running = 0;
-  return items.map((it, idx) => {
-    if (idx === items.length - 1) {
-      return { ...it, points: Math.max(1, 100 - running) };
-    }
-    const pts = Math.max(1, Math.round((weights[idx] / totalWeight) * 100));
-    running += pts;
-    return { ...it, points: pts };
-  });
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-interface ParsedApiError {
-  statusCode: number;
-  statusText: string;
-  message: string;
-  retryable: boolean;
-}
-
-function parseGeminiError(err: unknown): ParsedApiError {
-  if (err instanceof MissingApiKeyError) {
-    return {
-      statusCode: 500,
-      statusText: 'MISSING_GEMINI_API_KEY',
-      message: err.message,
-      retryable: false,
-    };
-  }
-
-  let statusCode = 500;
-  let statusText = 'INTERNAL';
-  let rawMessage =
-    err instanceof Error ? err.message : 'Terjadi kesalahan saat menghubungi layanan generatif.';
-
-  const errObj = err as { status?: number; code?: number; message?: string } | null;
-  if (errObj && typeof errObj.status === 'number') statusCode = errObj.status;
-  else if (errObj && typeof errObj.code === 'number') statusCode = errObj.code;
-
-  // SDK often embeds JSON error payload inside err.message
-  const jsonStart = rawMessage.indexOf('{');
-  if (jsonStart !== -1) {
-    try {
-      const parsed = JSON.parse(rawMessage.slice(jsonStart)) as {
-        error?: { code?: number; message?: string; status?: string };
-      };
-      if (parsed?.error) {
-        if (typeof parsed.error.code === 'number') statusCode = parsed.error.code;
-        if (parsed.error.status) statusText = parsed.error.status;
-        if (parsed.error.message) rawMessage = parsed.error.message;
-      }
-    } catch {
-      // keep rawMessage
-    }
-  }
-
-  const lower = rawMessage.toLowerCase();
-  const isAuthOrPermission =
-    statusCode === 400 ||
-    statusCode === 401 ||
-    statusCode === 403 ||
-    statusCode === 404 ||
-    statusText === 'PERMISSION_DENIED' ||
-    statusText === 'UNAUTHENTICATED' ||
-    statusText === 'INVALID_ARGUMENT' ||
-    statusText === 'NOT_FOUND' ||
-    lower.includes('api key not valid') ||
-    lower.includes('api_key_invalid');
-
-  const is503 =
-    !isAuthOrPermission &&
-    (statusCode === 503 ||
-      statusText === 'UNAVAILABLE' ||
-      lower.includes('high demand') ||
-      lower.includes('service unavailable') ||
-      lower.includes('overloaded'));
-
-  const is429 =
-    !isAuthOrPermission &&
-    (statusCode === 429 ||
-      statusText === 'RESOURCE_EXHAUSTED' ||
-      lower.includes('rate limit'));
-
-  const isTransient =
-    !isAuthOrPermission &&
-    (is503 ||
-      is429 ||
-      statusCode === 500 ||
-      statusCode === 502 ||
-      statusCode === 504 ||
-      lower.includes('econnreset') ||
-      lower.includes('etimedout') ||
-      lower.includes('fetch failed'));
-
-  if (is503) statusCode = 503;
-  else if (is429) statusCode = 429;
-
-  return {
-    statusCode,
-    statusText: is503 ? 'UNAVAILABLE' : is429 ? 'RESOURCE_EXHAUSTED' : statusText,
-    message: rawMessage,
-    retryable: isTransient,
-  };
-}
-
-async function generateWithRetryAndFallback(
-  ai: GoogleGenAI,
-  prompt: string,
-  responseSchema: Record<string, unknown>
-) {
-  const attempts: Array<{ model: string; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', delayMs: 0 },
-    { model: 'gemini-4-hydrogen', delayMs: 900 },
-    { model: 'gemini-4-hydrogen', delayMs: 2200 },
-    { model: 'gemini-3.1-flash-lite', delayMs: 800 },
-    { model: 'gemini-3.1-flash-lite', delayMs: 1800 },
-  ];
-
-  let lastErr: unknown;
-
-  for (let i = 0; i < attempts.length; i++) {
-    const { model, delayMs } = attempts[i];
-    if (delayMs > 0) {
-      const jitter = Math.floor(Math.random() * 350);
-      await sleep(delayMs + jitter);
-    }
-
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Anda menghasilkan JSON valid sesuai skema untuk platform asesmen pembelajaran mendalam SMK Indonesia. Seluruh konten berkualitas pedagogis tinggi, kontekstual, dan bebas dari kata diagnostik.',
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      });
-      return { response, modelUsed: model };
-    } catch (err: unknown) {
-      lastErr = err;
-      const parsed = parseGeminiError(err);
-      console.warn(
-        `Gemini attempt ${i + 1}/${attempts.length} (${model}) failed [${parsed.statusCode} ${parsed.statusText}]: ${parsed.message}`
-      );
-      if (!parsed.retryable) {
-        throw err;
-      }
-    }
-  }
-
-  throw lastErr;
-}
 
 function extractBearerToken(req: Request): string {
   const header = req.headers.authorization || '';
@@ -332,6 +62,403 @@ function requireSchoolSession(req: Request, res: Response): SessionPayload | nul
     return null;
   }
   return session;
+}
+
+async function requireTeacherOrAdminAuth(req: Request, res: Response): Promise<boolean> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Sesi masuk Guru atau Admin diperlukan.' });
+    return false;
+  }
+
+  const schoolSession = verifySessionToken(token);
+  if (schoolSession) {
+    if (schoolSession.role !== 'guru' && schoolSession.role !== 'admin') {
+      res.status(403).json({ error: 'Hanya Guru atau Admin yang dapat menggunakan generator soal.' });
+      return false;
+    }
+    return true;
+  }
+
+  const verifiedAdmin = await verifyFirebaseAdminIdToken(token);
+  if (verifiedAdmin) {
+    return true;
+  }
+
+  res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
+  return false;
+}
+
+function resolveGeminiApiKey(): string {
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.API_KEY,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().replace(/^["']|["']$/g, '').trim();
+    if (!trimmed) continue;
+    const upper = trimmed.toUpperCase();
+    if (
+      upper === 'MY_GEMINI_API_KEY' ||
+      upper === 'YOUR_GEMINI_API_KEY' ||
+      upper === 'YOUR_API_KEY' ||
+      upper === 'PLACEHOLDER' ||
+      upper === 'UNDEFINED' ||
+      upper === 'NULL' ||
+      upper.startsWith('MY_')
+    ) {
+      continue;
+    }
+    return trimmed;
+  }
+  return '';
+}
+
+function shouldRetryAsVertexExpress(err: unknown, apiKey: string): boolean {
+  if (!apiKey.startsWith('AQ.')) return false;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('api key not valid') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api keys are not supported') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('401') ||
+    lower.includes('400') ||
+    lower.includes('403')
+  );
+}
+
+function parseGeminiUpstreamError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Kesalahan tidak diketahui.');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return {
+      status: 429,
+      message:
+        'Kuota API Gemini sementara habis atau melebihi batas permintaan (429). Silakan tunggu sebentar atau periksa penagihan pada panel Settings > Secrets.',
+    };
+  }
+  if (lower.includes('api_key_invalid') || lower.includes('api key not valid') || lower.includes('401')) {
+    return {
+      status: 400,
+      message:
+        'Kunci API Gemini tidak valid atau ditolak oleh server Google. Silakan periksa kembali kunci pada panel Settings > Secrets.',
+    };
+  }
+  if (lower.includes('403') || lower.includes('permission_denied')) {
+    return {
+      status: 403,
+      message:
+        'Akses API Gemini ditolak (403 PERMISSION_DENIED). Pastikan Gemini API / Vertex AI aktif pada proyek kunci API di panel Settings > Secrets.',
+    };
+  }
+  if (lower.includes('404') || lower.includes('not_found')) {
+    return {
+      status: 404,
+      message:
+        'Model Gemini tidak ditemukan atau belum tersedia untuk kunci API ini (404).',
+    };
+  }
+  return {
+    status: 500,
+    message: `Gagal menghasilkan soal dari Gemini: ${raw}`,
+  };
+}
+
+const VALID_QUESTION_TYPES: QuestionType[] = ['pg', 'pgk', 'bsm', 'jodoh', 'uraian'];
+
+interface GeneratedRawPayload {
+  learningObjectives?: string;
+  initialQuestions?: Array<{
+    prompt?: string;
+    options?: string[];
+    correctIndex?: number;
+  }>;
+  formative?: {
+    caseTitle?: string;
+    caseScenario?: string;
+    casePrompt?: string;
+    checklistItems?: string[];
+    reflectionQuestions?: string[];
+  };
+  sumatifQuestions?: Array<{
+    type?: string;
+    prompt?: string;
+    options?: string[];
+    correctIndex?: number;
+    correctIndices?: number[];
+    statements?: Array<{ text?: string; isTrue?: boolean }>;
+    matchingPairs?: Array<{ leftText?: string; rightText?: string }>;
+    keywords?: string[];
+    rubricHint?: string;
+  }>;
+}
+
+const ASSESSMENT_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    learningObjectives: {
+      type: Type.STRING,
+      description: 'Rumusan tujuan pembelajaran yang jelas dan terukur dalam Bahasa Indonesia.',
+    },
+    initialQuestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          prompt: { type: Type.STRING },
+          options: { type: Type.ARRAY, items: { type: Type.STRING } },
+          correctIndex: { type: Type.INTEGER },
+        },
+        required: ['prompt', 'options', 'correctIndex'],
+      },
+    },
+    formative: {
+      type: Type.OBJECT,
+      properties: {
+        caseTitle: { type: Type.STRING },
+        caseScenario: { type: Type.STRING },
+        casePrompt: { type: Type.STRING },
+        checklistItems: { type: Type.ARRAY, items: { type: Type.STRING } },
+        reflectionQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+      },
+      required: ['caseTitle', 'caseScenario', 'casePrompt', 'checklistItems', 'reflectionQuestions'],
+    },
+    sumatifQuestions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          type: {
+            type: Type.STRING,
+            description: 'Salah satu dari: pg, pgk, bsm, jodoh, uraian',
+          },
+          prompt: { type: Type.STRING },
+          options: { type: Type.ARRAY, items: { type: Type.STRING } },
+          correctIndex: { type: Type.INTEGER },
+          correctIndices: { type: Type.ARRAY, items: { type: Type.INTEGER } },
+          statements: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                text: { type: Type.STRING },
+                isTrue: { type: Type.BOOLEAN },
+              },
+              required: ['text', 'isTrue'],
+            },
+          },
+          matchingPairs: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                leftText: { type: Type.STRING },
+                rightText: { type: Type.STRING },
+              },
+              required: ['leftText', 'rightText'],
+            },
+          },
+          keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+          rubricHint: { type: Type.STRING },
+        },
+        required: ['type', 'prompt'],
+      },
+    },
+  },
+  required: ['learningObjectives', 'initialQuestions', 'formative', 'sumatifQuestions'],
+};
+
+function distributePointsTo100(count: number): number[] {
+  if (count <= 0) return [];
+  const base = Math.floor(100 / count);
+  let remainder = 100 - base * count;
+  return Array.from({ length: count }, () => {
+    const extra = remainder > 0 ? 1 : 0;
+    if (remainder > 0) remainder -= 1;
+    return Math.max(1, base + extra);
+  });
+}
+
+function normalizeGeneratedAssessment(
+  raw: GeneratedRawPayload,
+  options: {
+    topic: string;
+    includeFormatif: boolean;
+    allowedTypes: QuestionType[];
+  }
+): {
+  learningObjectives: string;
+  initialQuestions: InitialQuestion[];
+  formative: FormativeConfig | null;
+  sumatifQuestions: SumatifQuestion[];
+} {
+  const initialQuestions: InitialQuestion[] = (raw.initialQuestions || [])
+    .filter((q) => typeof q?.prompt === 'string' && q.prompt.trim().length > 0)
+    .map((q) => {
+      const optTexts = (q.options || [])
+        .map((t) => String(t || '').trim())
+        .filter(Boolean)
+        .slice(0, 5);
+      while (optTexts.length < 3) {
+        optTexts.push(`Pilihan ${optTexts.length + 1}`);
+      }
+      const builtOpts = optTexts.map((text) => ({ id: generateId('opt'), text }));
+      const rawIdx = typeof q.correctIndex === 'number' ? Math.trunc(q.correctIndex) : 0;
+      const safeIdx = rawIdx >= 0 && rawIdx < builtOpts.length ? rawIdx : 0;
+      return {
+        id: generateId('iq'),
+        type: 'pg' as const,
+        prompt: q.prompt!.trim(),
+        points: 10,
+        options: builtOpts,
+        correctOptionId: builtOpts[safeIdx].id,
+      };
+    });
+
+  const formative: FormativeConfig | null = options.includeFormatif
+    ? {
+        caseTitle: raw.formative?.caseTitle?.trim() || `Studi Kasus: ${options.topic}`,
+        caseScenario: raw.formative?.caseScenario?.trim() || '',
+        casePrompt: raw.formative?.casePrompt?.trim() || '',
+        checklistItems: (raw.formative?.checklistItems || [])
+          .map((text) => String(text || '').trim())
+          .filter(Boolean)
+          .map((text) => ({ id: generateId('chk'), text })),
+        reflectionQuestions: (raw.formative?.reflectionQuestions || [])
+          .map((question) => String(question || '').trim())
+          .filter(Boolean)
+          .map((question) => ({ id: generateId('ref'), question })),
+        questions: [],
+      }
+    : null;
+
+  const validRawSumatif = (raw.sumatifQuestions || []).filter(
+    (q) => typeof q?.prompt === 'string' && q.prompt.trim().length > 0
+  );
+  const pointList = distributePointsTo100(validRawSumatif.length);
+
+  const sumatifQuestions: SumatifQuestion[] = validRawSumatif.map((q, idx) => {
+    const requestedType = String(q.type || '').toLowerCase() as QuestionType;
+    const type: QuestionType = VALID_QUESTION_TYPES.includes(requestedType)
+      ? requestedType
+      : options.allowedTypes[idx % options.allowedTypes.length] || 'pg';
+    const points = pointList[idx] ?? 20;
+    const prompt = q.prompt!.trim();
+
+    if (type === 'pg') {
+      const texts = (q.options || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5);
+      while (texts.length < 4) texts.push(`Pilihan ${texts.length + 1}`);
+      const builtOpts = texts.map((text) => ({ id: generateId('so'), text }));
+      const rawIdx = typeof q.correctIndex === 'number' ? Math.trunc(q.correctIndex) : 0;
+      const safeIdx = rawIdx >= 0 && rawIdx < builtOpts.length ? rawIdx : 0;
+      return {
+        id: generateId('sq'),
+        type: 'pg',
+        prompt,
+        points,
+        options: builtOpts,
+        correctOptionId: builtOpts[safeIdx].id,
+      };
+    }
+
+    if (type === 'pgk') {
+      const texts = (q.options || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5);
+      while (texts.length < 4) texts.push(`Pernyataan ${texts.length + 1}`);
+      const builtOpts = texts.map((text) => ({ id: generateId('so'), text }));
+      const validIndices = Array.from(
+        new Set(
+          (q.correctIndices || [])
+            .map((i) => Math.trunc(Number(i)))
+            .filter((i) => i >= 0 && i < builtOpts.length)
+        )
+      );
+      if (validIndices.length === 0) {
+        validIndices.push(0, Math.min(1, builtOpts.length - 1));
+      }
+      return {
+        id: generateId('sq'),
+        type: 'pgk',
+        prompt,
+        points,
+        options: builtOpts,
+        correctOptionIds: validIndices.map((i) => builtOpts[i].id),
+      };
+    }
+
+    if (type === 'bsm') {
+      const rawStatements = (q.statements || [])
+        .filter((s) => typeof s?.text === 'string' && s.text.trim().length > 0)
+        .map((s) => ({
+          id: generateId('st'),
+          text: s.text!.trim(),
+          isTrue: Boolean(s.isTrue),
+        }));
+      if (rawStatements.length === 0) {
+        rawStatements.push(
+          { id: generateId('st'), text: 'Pernyataan evaluasi pertama.', isTrue: true },
+          { id: generateId('st'), text: 'Pernyataan evaluasi kedua.', isTrue: false }
+        );
+      }
+      return {
+        id: generateId('sq'),
+        type: 'bsm',
+        prompt,
+        points,
+        statements: rawStatements,
+      };
+    }
+
+    if (type === 'jodoh') {
+      const rawPairs = (q.matchingPairs || [])
+        .filter(
+          (mp) =>
+            typeof mp?.leftText === 'string' &&
+            mp.leftText.trim().length > 0 &&
+            typeof mp?.rightText === 'string' &&
+            mp.rightText.trim().length > 0
+        )
+        .map((mp) => ({
+          id: generateId('mp'),
+          leftText: mp.leftText!.trim(),
+          rightText: mp.rightText!.trim(),
+        }));
+      while (rawPairs.length < 3) {
+        rawPairs.push({
+          id: generateId('mp'),
+          leftText: `Konsep ${rawPairs.length + 1}`,
+          rightText: `Penjelasan ${rawPairs.length + 1}`,
+        });
+      }
+      return {
+        id: generateId('sq'),
+        type: 'jodoh',
+        prompt,
+        points,
+        matchingPairs: rawPairs,
+      };
+    }
+
+    return {
+      id: generateId('sq'),
+      type: 'uraian',
+      prompt,
+      points,
+      keywords: (q.keywords || []).map((k) => String(k || '').trim()).filter(Boolean),
+      rubricHint: q.rubricHint?.trim() || 'Skor penuh jika jawaban lengkap dan tepat.',
+    };
+  });
+
+  return {
+    learningObjectives: raw.learningObjectives?.trim() || '',
+    initialQuestions,
+    formative,
+    sumatifQuestions,
+  };
 }
 
 export function createApiApp(): express.Express {
@@ -488,379 +615,155 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, dirty });
   });
 
-  // Endpoint Generatif Soal Asesmen Pembelajaran Mendalam berbasis TP
+  // ==================== AI GENERATOR SOAL (SERVER-SIDE GEMINI API) ====================
   app.post('/api/generate-assessment', async (req, res) => {
-    try {
-      const token = extractBearerToken(req);
-      const schoolSession = token ? verifySessionToken(token) : null;
-      const isSchoolGuruOrAdmin =
-        Boolean(schoolSession && (schoolSession.role === 'guru' || schoolSession.role === 'admin'));
-      const isFirebaseAdmin = !isSchoolGuruOrAdmin && token
-        ? Boolean(await verifyFirebaseAdminIdToken(token))
-        : false;
+    const authorized = await requireTeacherOrAdminAuth(req, res);
+    if (!authorized) return;
 
-      if (!isSchoolGuruOrAdmin && !isFirebaseAdmin) {
-        res.status(401).json({
-          error: 'Sesi Guru atau Admin diperlukan untuk menggunakan Generator Soal TP.',
-        });
-        return;
-      }
-
-      const body = (req.body || {}) as GenerateAssessmentBody;
-      const subjectName = String(body.subjectName || '').trim();
-      const kelasTarget = String(body.kelasTarget || 'X SMK').trim();
-      const topic = String(body.topic || '').trim();
-      const learningObjectives = String(body.learningObjectives || '').trim();
-      const difficulty = String(body.difficulty || 'Menengah & Kontekstual SMK').trim();
-
-      if (!learningObjectives || learningObjectives.length < 8) {
-        res.status(400).json({
-          error: 'Tujuan Pembelajaran (TP) wajib diisi minimal 8 karakter agar soal yang dihasilkan relevan.',
-        });
-        return;
-      }
-
-      const includeInitial = body.includeInitial !== false;
-      const includeFormative = body.includeFormative !== false;
-      const includeSumatif = body.includeSumatif !== false;
-
-      const awalPgTotal = includeInitial
-        ? Math.min(15, Math.max(1, Math.floor(Number(body.initialCounts?.pg ?? body.initialCount) || 3)))
-        : 0;
-
-      const sumatifCounts = includeSumatif
-        ? clampCounts(body.sumatifCounts ?? { pg: 2, pgk: 1, bsm: 1, jodoh: 1, uraian: 1 })
-        : { pg: 0, pgk: 0, bsm: 0, jodoh: 0, uraian: 0 };
-
-      const ai = getAiClient();
-
-      const prompt = `Anda adalah ahli perancang asesmen Kurikulum Merdeka SMK dan Pembelajaran Mendalam (Deep Learning: Memahami, Mengaplikasi, Merefleksi) di SMKN 1 Sidayu Gresik.
-PENTING: Jangan pernah menggunakan kata "diagnostik" pada teks apa pun; selalu gunakan istilah "asesmen awal" atau "pemetaan awal".
-
-Buatkan instrumen asesmen lengkap dalam Bahasa Indonesia baku yang komunikatif sesuai identitas berikut:
-- Mata Pelajaran: ${subjectName || 'Mata Pelajaran SMK'}
-- Kelas / Fase: ${kelasTarget}
-- Topik / Materi: ${topic || 'Sesuai Tujuan Pembelajaran'}
-- Tujuan Pembelajaran (TP): ${learningObjectives}
-- Tingkat Kedalaman & Konteks: ${difficulty}
-
-ATURAN JUMLAH ITEM PER ARRAY JSON (HARUS PERSIS TEPAT SESUAI ANGKA):
-1. initialPgQuestions: ${
-        awalPgTotal > 0
-          ? `WAJIB berisi TEPAT ${awalPgTotal} soal Pilihan Ganda (type: "pg"), masing-masing memiliki 4 opsi string di field options dan correctIndex 0..3.`
-          : 'WAJIB array kosong [].'
-      }
-   ${
-     includeInitial
-       ? 'readinessRule: sertakan batas persentase (dasarMaxPercent misal 50, menengahMaxPercent misal 80) dan umpan balik konkret untuk kategori Dasar, Menengah, dan Lanjut.'
-       : ''
-   }
-2. formative: ${
-        includeFormative
-          ? 'wajib sertakan 1 skenario Studi Kasus kontekstual dunia kerja/SMK (caseTitle, caseScenario, casePrompt), 3-4 butir Ceklis Penilaian Diri (checklistItems), dan 2-3 Pertanyaan Jurnal Refleksi metakognitif (reflectionQuestions).'
-          : 'isi string kosong dan array kosong pada semua field.'
-      }
-3. sumatifPgQuestions: ${
-        sumatifCounts.pg > 0
-          ? `WAJIB berisi TEPAT ${sumatifCounts.pg} soal Pilihan Ganda (type: "pg") dengan 4 opsi string di options dan correctIndex 0..3.`
-          : 'WAJIB array kosong [].'
-      }
-4. sumatifPgkQuestions: ${
-        sumatifCounts.pgk > 0
-          ? `WAJIB berisi TEPAT ${sumatifCounts.pgk} soal Pilihan Ganda Kompleks (type: "pgk") dengan 4 opsi string di options dan correctIndices berisi 2 atau 3 indeks jawaban benar.`
-          : 'WAJIB array kosong [].'
-      }
-5. sumatifBsmQuestions: ${
-        sumatifCounts.bsm > 0
-          ? `WAJIB berisi TEPAT ${sumatifCounts.bsm} soal Benar/Salah Majemuk (type: "bsm") masing-masing berisi 3 pernyataan di field statements dengan text dan isTrue boolean.`
-          : 'WAJIB array kosong [].'
-      }
-6. sumatifJodohQuestions: ${
-        sumatifCounts.jodoh > 0
-          ? `WAJIB berisi TEPAT ${sumatifCounts.jodoh} soal Menjodohkan (type: "jodoh") masing-masing berisi 3-4 pasangan pada field matchingPairs dengan leftText dan rightText.`
-          : 'WAJIB array kosong [].'
-      }
-7. sumatifUraianQuestions: ${
-        sumatifCounts.uraian > 0
-          ? `WAJIB berisi TEPAT ${sumatifCounts.uraian} soal Uraian (type: "uraian") dengan keywords array 3-5 kata kunci dan rubricHint.`
-          : 'WAJIB array kosong [].'
-      }`;
-
-      const questionItemSchema = {
-        type: Type.OBJECT,
-        properties: {
-          type: { type: Type.STRING, description: 'Harus salah satu: pg, pgk, bsm, jodoh, uraian' },
-          prompt: { type: Type.STRING },
-          points: { type: Type.INTEGER },
-          options: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          correctIndex: { type: Type.INTEGER },
-          correctIndices: {
-            type: Type.ARRAY,
-            items: { type: Type.INTEGER },
-          },
-          statements: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                text: { type: Type.STRING },
-                isTrue: { type: Type.BOOLEAN },
-              },
-              required: ['text', 'isTrue'],
-            },
-          },
-          matchingPairs: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                leftText: { type: Type.STRING },
-                rightText: { type: Type.STRING },
-              },
-              required: ['leftText', 'rightText'],
-            },
-          },
-          keywords: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          rubricHint: { type: Type.STRING },
-        },
-        required: ['type', 'prompt', 'points'],
-      };
-
-      const responseSchema = {
-        type: Type.OBJECT,
-        properties: {
-          initialPgQuestions: {
-            type: Type.ARRAY,
-            items: questionItemSchema,
-          },
-          readinessRule: {
-            type: Type.OBJECT,
-            properties: {
-              dasarMaxPercent: { type: Type.INTEGER },
-              menengahMaxPercent: { type: Type.INTEGER },
-              dasarFeedback: { type: Type.STRING },
-              menengahFeedback: { type: Type.STRING },
-              lanjutFeedback: { type: Type.STRING },
-            },
-            required: [
-              'dasarMaxPercent',
-              'menengahMaxPercent',
-              'dasarFeedback',
-              'menengahFeedback',
-              'lanjutFeedback',
-            ],
-          },
-          formative: {
-            type: Type.OBJECT,
-            properties: {
-              caseTitle: { type: Type.STRING },
-              caseScenario: { type: Type.STRING },
-              casePrompt: { type: Type.STRING },
-              checklistItems: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              reflectionQuestions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-            },
-            required: [
-              'caseTitle',
-              'caseScenario',
-              'casePrompt',
-              'checklistItems',
-              'reflectionQuestions',
-            ],
-          },
-          sumatifPgQuestions: { type: Type.ARRAY, items: questionItemSchema },
-          sumatifPgkQuestions: { type: Type.ARRAY, items: questionItemSchema },
-          sumatifBsmQuestions: { type: Type.ARRAY, items: questionItemSchema },
-          sumatifJodohQuestions: { type: Type.ARRAY, items: questionItemSchema },
-          sumatifUraianQuestions: { type: Type.ARRAY, items: questionItemSchema },
-        },
-        required: [
-          'initialPgQuestions',
-          'readinessRule',
-          'formative',
-          'sumatifPgQuestions',
-          'sumatifPgkQuestions',
-          'sumatifBsmQuestions',
-          'sumatifJodohQuestions',
-          'sumatifUraianQuestions',
-        ],
-      };
-
-      const { response, modelUsed } = await generateWithRetryAndFallback(ai, prompt, responseSchema);
-
-      const rawText = (response.text || '').trim();
-      if (!rawText) {
-        res.status(502).json({
-          error: 'Model AI mengembalikan respons kosong. Silakan coba generate ulang.',
-          retryable: true,
-        });
-        return;
-      }
-
-      const rawParsed = JSON.parse(rawText) as Record<string, unknown>;
-
-      const bucketSpecs: Array<{
-        key: string;
-        forcedType: 'pg' | 'pgk' | 'bsm' | 'jodoh' | 'uraian';
-        expected: number;
-        defaultPoints: number;
-        label: string;
-      }> = [
-        { key: 'initialPgQuestions', forcedType: 'pg', expected: awalPgTotal, defaultPoints: 10, label: 'Asesmen Awal (PG)' },
-        { key: 'sumatifPgQuestions', forcedType: 'pg', expected: sumatifCounts.pg, defaultPoints: 15, label: 'Sumatif PG' },
-        { key: 'sumatifPgkQuestions', forcedType: 'pgk', expected: sumatifCounts.pgk, defaultPoints: 15, label: 'Sumatif PG Kompleks' },
-        { key: 'sumatifBsmQuestions', forcedType: 'bsm', expected: sumatifCounts.bsm, defaultPoints: 15, label: 'Sumatif Benar/Salah Majemuk' },
-        { key: 'sumatifJodohQuestions', forcedType: 'jodoh', expected: sumatifCounts.jodoh, defaultPoints: 20, label: 'Sumatif Menjodohkan' },
-        { key: 'sumatifUraianQuestions', forcedType: 'uraian', expected: sumatifCounts.uraian, defaultPoints: 25, label: 'Sumatif Uraian' },
-      ];
-
-      const buckets: Record<string, GeneratedQuestionRaw[]> = {};
-      for (const spec of bucketSpecs) {
-        buckets[spec.key] = sanitizeBucketItems(rawParsed[spec.key], spec.forcedType, spec.defaultPoints).slice(
-          0,
-          spec.expected
-        );
-      }
-
-      // Automatic top-up verification rounds (max 2) if any requested bucket has fewer items than asked
-      for (let round = 0; round < 2; round++) {
-        const deficits = bucketSpecs.filter((s) => buckets[s.key].length < s.expected);
-        if (deficits.length === 0) break;
-
-        const existingPrompts = deficits
-          .flatMap((d) => buckets[d.key].map((item) => item.prompt || ''))
-          .filter(Boolean)
-          .slice(0, 12);
-
-        const topUpSchemaProps: Record<string, unknown> = {};
-        const topUpRequired: string[] = [];
-        const topUpLines: string[] = [];
-
-        for (const d of deficits) {
-          const need = d.expected - buckets[d.key].length;
-          topUpSchemaProps[d.key] = { type: Type.ARRAY, items: questionItemSchema };
-          topUpRequired.push(d.key);
-          topUpLines.push(`- ${d.key} (${d.label}): buat TEPAT ${need} soal tambahan bertipe "${d.forcedType}".`);
-        }
-
-        const topUpPrompt = `Lengkapi kekurangan jumlah soal untuk Mata Pelajaran ${subjectName || 'SMK'} (${kelasTarget}), Topik "${topic || '-'}", TP: "${learningObjectives}".
-Buat soal BARU (jangan mengulang soal sebelumnya${existingPrompts.length > 0 ? `: ${existingPrompts.join(' | ')}` : ''}).
-Hasilkan jumlah TEPAT sesuai daftar berikut:
-${topUpLines.join('\n')}`;
-
-        const topUpRes = await generateWithRetryAndFallback(ai, topUpPrompt, {
-          type: Type.OBJECT,
-          properties: topUpSchemaProps,
-          required: topUpRequired,
-        });
-
-        const topUpText = (topUpRes.response.text || '').trim();
-        if (topUpText) {
-          const parsedTopUp = JSON.parse(topUpText) as Record<string, unknown>;
-          for (const d of deficits) {
-            const extra = sanitizeBucketItems(parsedTopUp[d.key], d.forcedType, d.defaultPoints);
-            buckets[d.key] = [...buckets[d.key], ...extra].slice(0, d.expected);
-          }
-        }
-      }
-
-      const combinedSumatif = rebalanceSumatifPoints([
-        ...buckets.sumatifPgQuestions,
-        ...buckets.sumatifPgkQuestions,
-        ...buckets.sumatifBsmQuestions,
-        ...buckets.sumatifJodohQuestions,
-        ...buckets.sumatifUraianQuestions,
-      ]);
-
-      const rawFormative = (rawParsed.formative || {}) as Record<string, unknown>;
-      const generated = {
-        initialQuestions: buckets.initialPgQuestions,
-        readinessRule: rawParsed.readinessRule,
-        formative: {
-          caseTitle: includeFormative ? String(rawFormative.caseTitle || '') : '',
-          caseScenario: includeFormative ? String(rawFormative.caseScenario || '') : '',
-          casePrompt: includeFormative ? String(rawFormative.casePrompt || '') : '',
-          checklistItems:
-            includeFormative && Array.isArray(rawFormative.checklistItems)
-              ? rawFormative.checklistItems.map(String)
-              : [],
-          reflectionQuestions:
-            includeFormative && Array.isArray(rawFormative.reflectionQuestions)
-              ? rawFormative.reflectionQuestions.map(String)
-              : [],
-          questions: [],
-        },
-        sumatifQuestions: combinedSumatif,
-      };
-
-      res.json({ generated, modelUsed });
-    } catch (err: unknown) {
-      const parsed = parseGeminiError(err);
-      console.error('Error /api/generate-assessment:', err);
-
-      if (parsed.statusCode === 403 || parsed.statusText === 'PERMISSION_DENIED') {
-        res.status(403).json({
-          error:
-            'Akses Gemini API ditolak (403 PERMISSION_DENIED). Periksa kunci GEMINI_API_KEY Anda pada panel Settings > Secrets dan pastikan proyek memiliki kuota/penagihan aktif.',
-          code: 403,
-          status: 'PERMISSION_DENIED',
-          retryable: false,
-        });
-        return;
-      }
-
-      if (
-        parsed.statusCode === 400 &&
-        (parsed.message.toLowerCase().includes('api key') || parsed.message.toLowerCase().includes('api_key_invalid'))
-      ) {
-        res.status(400).json({
-          error:
-            'Kunci GEMINI_API_KEY tidak valid (400). Silakan periksa kembali nilai GEMINI_API_KEY pada panel Settings > Secrets.',
-          code: 400,
-          status: 'API_KEY_INVALID',
-          retryable: false,
-        });
-        return;
-      }
-
-      if (parsed.statusCode === 503) {
-        res.status(503).json({
-          error:
-            'Layanan AI sedang mengalami lonjakan permintaan sementara (503). Sistem telah mencoba ulang otomatis — silakan tunggu beberapa detik lalu klik Generate ulang.',
-          code: 503,
-          status: 'UNAVAILABLE',
-          retryable: true,
-        });
-        return;
-      }
-
-      if (parsed.statusCode === 429) {
-        res.status(429).json({
-          error:
-            'Batas permintaan layanan AI tercapai sementara (429). Mohon tunggu sejenak lalu coba lagi.',
-          code: 429,
-          status: 'RESOURCE_EXHAUSTED',
-          retryable: true,
-        });
-        return;
-      }
-
-      res.status(parsed.statusCode >= 400 && parsed.statusCode < 600 ? parsed.statusCode : 500).json({
-        error: parsed.message,
-        code: parsed.statusText === 'MISSING_GEMINI_API_KEY' ? 'MISSING_GEMINI_API_KEY' : parsed.statusCode,
-        retryable: parsed.retryable,
+    const apiKey = resolveGeminiApiKey();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY belum terpasang atau masih bernilai placeholder pada server. Silakan pasang kunci API pada panel Settings > Secrets.',
       });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      subjectName?: unknown;
+      kelasTarget?: unknown;
+      topic?: unknown;
+      learningObjectives?: unknown;
+      initialCount?: unknown;
+      includeFormatif?: unknown;
+      sumatifCount?: unknown;
+      sumatifTypes?: unknown;
+      difficulty?: unknown;
+      additionalNotes?: unknown;
+    };
+
+    const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 240) : '';
+    if (!topic) {
+      res.status(400).json({ error: 'Topik atau judul materi wajib diisi sebelum membuat soal AI.' });
+      return;
+    }
+
+    const subjectName =
+      typeof body.subjectName === 'string' && body.subjectName.trim()
+        ? body.subjectName.trim().slice(0, 140)
+        : 'Mata Pelajaran SMK';
+    const kelasTarget =
+      typeof body.kelasTarget === 'string' && body.kelasTarget.trim()
+        ? body.kelasTarget.trim().slice(0, 80)
+        : 'Kelas X SMK';
+    const learningObjectivesInput =
+      typeof body.learningObjectives === 'string' ? body.learningObjectives.trim().slice(0, 800) : '';
+    const initialCount = Math.max(0, Math.min(6, Math.trunc(Number(body.initialCount) || 0)));
+    const includeFormatif = body.includeFormatif !== false;
+    const sumatifCount = Math.max(1, Math.min(15, Math.trunc(Number(body.sumatifCount) || 5)));
+    const rawTypes = Array.isArray(body.sumatifTypes)
+      ? body.sumatifTypes.filter(
+          (t): t is QuestionType => typeof t === 'string' && VALID_QUESTION_TYPES.includes(t as QuestionType)
+        )
+      : [];
+    const allowedTypes: QuestionType[] =
+      rawTypes.length > 0 ? rawTypes : ['pg', 'pgk', 'bsm', 'jodoh', 'uraian'];
+    const difficulty =
+      typeof body.difficulty === 'string' && body.difficulty.trim()
+        ? body.difficulty.trim().slice(0, 60)
+        : 'HOTS / Kontekstual';
+    const additionalNotes =
+      typeof body.additionalNotes === 'string' ? body.additionalNotes.trim().slice(0, 600) : '';
+
+    const systemInstruction =
+      'Anda adalah penyusun instrumen asesmen Pembelajaran Mendalam untuk SMK di Indonesia (SMKN 1 Sidayu Gresik). ' +
+      'Hasilkan soal yang kontekstual, akurat secara keilmuan, bebas ambigu, menggunakan Bahasa Indonesia baku yang komunikatif bagi murid SMK, ' +
+      'dan patuhi secara ketat skema JSON yang diminta.';
+
+    const promptText = [
+      `Susun paket instrumen Asesmen Pembelajaran Mendalam 3 Tahap untuk:`,
+      `- Mata Pelajaran: ${subjectName}`,
+      `- Kelas Target: ${kelasTarget}`,
+      `- Topik Materi: ${topic}`,
+      learningObjectivesInput ? `- Tujuan Pembelajaran (TP): ${learningObjectivesInput}` : '',
+      `- Tingkat Kognitif / Kesulitan: ${difficulty}`,
+      additionalNotes ? `- Catatan Khusus Guru: ${additionalNotes}` : '',
+      '',
+      `Ketentuan jumlah dan bentuk soal:`,
+      `1. initialQuestions (Asesmen Awal Pilihan Ganda): tepat ${initialCount} butir. Setiap butir memiliki 4 opsi jawaban dan correctIndex (0-3). Jika initialCount = 0, kembalikan array kosong [].`,
+      includeFormatif
+        ? `2. formative (Tahap 2 Formatif & Refleksi): wajib sertakan caseTitle, caseScenario (studi kasus nyata dunia kerja/praktik SMK), casePrompt (instruksi analisis murid), checklistItems (3 pernyataan penilaian diri murid), dan reflectionQuestions (2 pertanyaan refleksi metakognitif).`
+        : `2. formative: isi ringkas sesuai topik karena guru menonaktifkan bagian formatif.`,
+      `3. sumatifQuestions (Tahap 3 Sumatif): tepat ${sumatifCount} butir dengan variasi tipe hanya dari daftar ini: ${allowedTypes.join(', ')}.`,
+      `Aturan tiap tipe soal sumatif:`,
+      `- "pg": 4-5 opsi pada field options dan 1 correctIndex (integer 0-based).`,
+      `- "pgk": 4-5 opsi pada field options dan minimal 2 indeks benar pada correctIndices (array integer 0-based).`,
+      `- "bsm": 2-4 pernyataan pada field statements, masing-masing memiliki { text, isTrue }.`,
+      `- "jodoh": 3-4 pasangan pada field matchingPairs, masing-masing memiliki { leftText, rightText }.`,
+      `- "uraian": sertakan keywords (3-5 kata kunci) dan rubricHint (pedoman penskoran singkat).`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const callModel = async (useVertexAi: boolean) => {
+      const ai = new GoogleGenAI({
+        ...(useVertexAi ? { vertexai: true } : {}),
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+      return ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptText,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: ASSESSMENT_RESPONSE_SCHEMA,
+        },
+      });
+    };
+
+    try {
+      let response;
+      try {
+        response = await callModel(false);
+      } catch (firstErr) {
+        if (shouldRetryAsVertexExpress(firstErr, apiKey)) {
+          response = await callModel(true);
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'Respons dari model Gemini kosong. Silakan coba lagi.' });
+        return;
+      }
+
+      let parsed: GeneratedRawPayload;
+      try {
+        parsed = JSON.parse(rawText) as GeneratedRawPayload;
+      } catch {
+        res.status(502).json({
+          error: 'Format respons JSON dari model tidak dapat diproses. Silakan coba generate ulang.',
+        });
+        return;
+      }
+
+      const normalized = normalizeGeneratedAssessment(parsed, {
+        topic,
+        includeFormatif,
+        allowedTypes,
+      });
+
+      res.json(normalized);
+    } catch (err) {
+      const mapped = parseGeminiUpstreamError(err);
+      res.status(mapped.status).json({ error: mapped.message });
     }
   });
 

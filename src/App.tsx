@@ -4,11 +4,11 @@ import {
   Award,
   BarChart3,
   ClipboardList,
+  FilePlus2,
   Layers,
   LayoutDashboard,
   Loader2,
   Settings,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import { AppShell, NavItem } from './components/AppShell';
@@ -19,7 +19,7 @@ import { AdminDashboard } from './components/admin/AdminDashboard';
 import { AdminSettings } from './components/admin/AdminSettings';
 import { AdminUsers } from './components/admin/AdminUsers';
 import { GuruDashboard } from './components/guru/GuruDashboard';
-import { GuruGeneratorTP } from './components/guru/GuruGeneratorTP';
+import { GuruInputSoal } from './components/guru/GuruInputSoal';
 import { GuruMonitoring } from './components/guru/GuruMonitoring';
 import { GuruPackageEditor } from './components/guru/GuruPackageEditor';
 import { MuridAssessmentFlow } from './components/murid/MuridAssessmentFlow';
@@ -93,13 +93,14 @@ export function App() {
 
   // Navigation States per Role
   const [adminTab, setAdminTab] = useState<'ringkasan' | 'pengguna' | 'pengaturan'>('ringkasan');
-  const [guruTab, setGuruTab] = useState<'paket' | 'generator' | 'monitoring'>('paket');
+  const [guruTab, setGuruTab] = useState<'paket' | 'input_soal' | 'monitoring'>('paket');
   const [editingPackageId, setEditingPackageId] = useState<string | null>(null);
-  const [generatorPackageId, setGeneratorPackageId] = useState<string | null>(null);
-  const [generatorPreset, setGeneratorPreset] = useState<{
+  const [inputSoalPackageId, setInputSoalPackageId] = useState<string | null>(null);
+  const [inputSoalPreset, setInputSoalPreset] = useState<{
     subjectId?: string;
     kelasTarget?: string;
   } | null>(null);
+  const [inputSoalMode, setInputSoalMode] = useState<'form' | 'bulk' | 'ai'>('form');
   const [monitoringPackageId, setMonitoringPackageId] = useState<string | undefined>(undefined);
   const [monitoringClassFilter, setMonitoringClassFilter] = useState<string | undefined>(undefined);
 
@@ -309,8 +310,9 @@ export function App() {
     setAdminTab('ringkasan');
     setGuruTab('paket');
     setEditingPackageId(null);
-    setGeneratorPackageId(null);
-    setGeneratorPreset(null);
+    setInputSoalPackageId(null);
+    setInputSoalPreset(null);
+    setInputSoalMode('form');
     setMonitoringPackageId(undefined);
     setMonitoringClassFilter(undefined);
     setMuridTab('kelas');
@@ -804,11 +806,11 @@ export function App() {
         icon: Layers,
       },
       {
-        id: 'generator',
-        label: 'Generator Soal TP',
-        shortLabel: 'Generator',
+        id: 'input_soal',
+        label: 'Input & Generator Soal',
+        shortLabel: 'Input Soal',
         category: 'Pengajaran',
-        icon: Sparkles,
+        icon: FilePlus2,
       },
       {
         id: 'monitoring',
@@ -827,9 +829,21 @@ export function App() {
       ? 'Editor Instrumen Pembelajaran Mendalam'
       : guruTab === 'paket'
         ? 'Ruang Kelas & Paket Asesmen'
-        : guruTab === 'generator'
-          ? 'Generator Soal Berbasis Tujuan Pembelajaran'
+        : guruTab === 'input_soal'
+          ? 'Input & Generator Soal Asesmen'
           : 'Monitoring Hasil & Rekap Nilai Murid';
+
+    const getAuthBearerToken = async (): Promise<string | null> => {
+      if (schoolSession?.token) return schoolSession.token;
+      if (isFbAdmin && firebaseUser) {
+        try {
+          return await firebaseUser.getIdToken();
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    };
 
     return (
       <>
@@ -842,9 +856,10 @@ export function App() {
           onSelectNav={(id) => {
             setGuruTab(id as typeof guruTab);
             setEditingPackageId(null);
-            if (id === 'generator') {
-              setGeneratorPackageId(null);
-              setGeneratorPreset(null);
+            if (id === 'input_soal') {
+              setInputSoalPackageId(null);
+              setInputSoalPreset(null);
+              setInputSoalMode('form');
             }
           }}
           onLogout={handleLogout}
@@ -858,11 +873,12 @@ export function App() {
               subject={db.subjects.find((s) => s.id === editingPackage.subjectId)}
               onSave={savePackage}
               onBack={() => setEditingPackageId(null)}
-              onOpenGenerator={(pkgId) => {
+              onOpenInputSoal={(pkgId, mode) => {
                 setEditingPackageId(null);
-                setGeneratorPreset(null);
-                setGeneratorPackageId(pkgId);
-                setGuruTab('generator');
+                setInputSoalPreset(null);
+                setInputSoalPackageId(pkgId);
+                setInputSoalMode(mode || 'form');
+                setGuruTab('input_soal');
               }}
               onNotify={notify}
             />
@@ -875,10 +891,11 @@ export function App() {
               onEnsureSubject={ensureSubjectForTeacher}
               onEnsureClass={ensureClassName}
               onOpenEditor={(pkgId) => setEditingPackageId(pkgId)}
-              onOpenGenerator={(pkgId, preset) => {
-                setGeneratorPackageId(pkgId ?? null);
-                setGeneratorPreset(preset ?? null);
-                setGuruTab('generator');
+              onOpenInputSoal={(pkgId, preset, mode) => {
+                setInputSoalPackageId(pkgId ?? null);
+                setInputSoalPreset(preset ?? null);
+                setInputSoalMode(mode || 'form');
+                setGuruTab('input_soal');
               }}
               onOpenMonitoring={(pkgId, kelasFilter) => {
                 setMonitoringPackageId(pkgId);
@@ -887,27 +904,25 @@ export function App() {
               }}
               onNotify={notify}
             />
-          ) : guruTab === 'generator' ? (
-            <GuruGeneratorTP
-              key={`${generatorPackageId || 'new'}-${generatorPreset?.kelasTarget || ''}-${generatorPreset?.subjectId || ''}`}
+          ) : guruTab === 'input_soal' ? (
+            <GuruInputSoal
+              key={`${inputSoalPackageId || 'new'}-${inputSoalPreset?.kelasTarget || ''}-${inputSoalPreset?.subjectId || ''}-${inputSoalMode}`}
               db={db}
               teacher={currentUser}
-              preselectedPackageId={generatorPackageId}
-              preselectedSubjectId={generatorPreset?.subjectId}
-              preselectedKelas={generatorPreset?.kelasTarget}
+              preselectedPackageId={inputSoalPackageId}
+              preselectedSubjectId={inputSoalPreset?.subjectId}
+              preselectedKelas={inputSoalPreset?.kelasTarget}
+              initialInputMode={inputSoalMode}
+              onGetAuthToken={getAuthBearerToken}
               onSavePackage={savePackage}
               onEnsureSubject={ensureSubjectForTeacher}
               onEnsureClass={ensureClassName}
               onOpenEditor={(pkgId) => {
-                setGeneratorPackageId(null);
-                setGeneratorPreset(null);
+                setInputSoalPackageId(null);
+                setInputSoalPreset(null);
+                setInputSoalMode('form');
                 setGuruTab('paket');
                 setEditingPackageId(pkgId);
-              }}
-              getAuthToken={async () => {
-                if (schoolSession?.token) return schoolSession.token;
-                if (firebaseUser) return firebaseUser.getIdToken();
-                return null;
               }}
               onNotify={notify}
             />
