@@ -21,6 +21,7 @@ import { SchoolLogo } from './SchoolLogo';
 interface LoginViewProps {
   school: SchoolSettings;
   externalError?: string;
+  onClearExternalError?: () => void;
   onSchoolLoginSuccess: (payload: { token: string; user: User; db: AppDatabase }) => void;
 }
 
@@ -35,6 +36,7 @@ const DEMO_SCHOOL_USERS = INITIAL_DATABASE.users.filter((u) => u.role !== 'admin
 export const LoginView: React.FC<LoginViewProps> = ({
   school,
   externalError,
+  onClearExternalError,
   onSchoolLoginSuccess,
 }) => {
   const [loginMode, setLoginMode] = useState<'school' | 'admin'>('school');
@@ -83,6 +85,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
 
       if (!res.ok || !data.token || !data.user || !data.db) {
+        if (res.status === 403 && username.trim().toLowerCase() === 'admin') {
+          setLoginMode('admin');
+        }
         setErrorMsg(
           data.error ||
             (res.status >= 500
@@ -107,6 +112,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleAdminGoogleSignIn = async () => {
     setErrorMsg('');
+    onClearExternalError?.();
     setIsSigningInAdmin(true);
     try {
       await signInWithPopup(auth, googleProvider);
@@ -116,6 +122,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
         setErrorMsg('Jendela masuk Google ditutup sebelum selesai. Silakan klik kembali.');
       } else if (code === 'auth/popup-blocked') {
         setErrorMsg('Pop-up Google diblokir peramban. Izinkan pop-up untuk situs ini lalu coba lagi.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setErrorMsg(
+          'Domain pratinjau ini belum terdaftar di Firebase Authorized Domains. Tambahkan domain aplikasi ini pada Firebase Authentication Settings.'
+        );
       } else {
         setErrorMsg(
           err instanceof Error
@@ -234,6 +244,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onClick={() => {
                 setLoginMode('school');
                 setErrorMsg('');
+                onClearExternalError?.();
               }}
               className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 loginMode === 'school'
@@ -248,6 +259,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onClick={() => {
                 setLoginMode('admin');
                 setErrorMsg('');
+                onClearExternalError?.();
               }}
               className={`py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 loginMode === 'admin'

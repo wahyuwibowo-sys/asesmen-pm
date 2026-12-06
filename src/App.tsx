@@ -249,13 +249,15 @@ export function App() {
         });
       })
       .catch((err) => {
+        if (!active) return;
         console.error('Bootstrap Firestore failed:', err);
-        setProfileLoading(false);
-        notify(
-          'error',
-          'Gagal memuat sesi Admin Firebase',
-          err instanceof Error ? err.message : 'Periksa koneksi atau izin Firestore.'
+        const rawMsg = err instanceof Error ? err.message : 'Periksa koneksi atau izin Firestore.';
+        setAuthExternalError(
+          `Gagal memverifikasi sesi Admin Firebase. Periksa izin Firestore atau coba masuk kembali.`
         );
+        setProfileLoading(false);
+        void signOut(auth).catch(() => {});
+        notify('error', 'Gagal memuat sesi Admin Firebase', rawMsg);
       });
 
     return () => {
@@ -711,6 +713,7 @@ export function App() {
         <LoginView
           school={db.school}
           externalError={authExternalError}
+          onClearExternalError={() => setAuthExternalError('')}
           onSchoolLoginSuccess={handleSchoolLoginSuccess}
         />
       </>

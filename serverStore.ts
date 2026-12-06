@@ -59,7 +59,11 @@ function deriveFallbackSessionSecret(): string {
 
 const SESSION_SECRET = process.env.SESSION_SECRET || deriveFallbackSessionSecret();
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'ahmadwibowo62@guru.sma.belajar.id';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'wahyu.wibowo@smkn1sidayu.sch.id';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'wahyu.wibowo@smkn1sidayu.sch.id',
+  'ahmadwibowo62@guru.sma.belajar.id',
+];
 
 interface DirtyChanges {
   classes: boolean;
@@ -137,7 +141,7 @@ function createInitialStore(): PersistedServerStore {
     subjects: [...INITIAL_DATABASE.subjects],
     packages: [...INITIAL_DATABASE.packages],
     attempts: [...INITIAL_DATABASE.attempts],
-    adminEmails: [BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()],
+    adminEmails: [...BOOTSTRAPPED_ADMIN_EMAILS],
     dirty: {
       classes: false,
       subjectIds: [],
@@ -157,9 +161,18 @@ function loadStore(): PersistedServerStore {
       const raw = fs.readFileSync(STORE_FILE, 'utf8');
       const parsed = JSON.parse(raw) as PersistedServerStore;
       if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.subjects)) {
+        const mergedAdminEmails = Array.from(
+          new Set([
+            ...BOOTSTRAPPED_ADMIN_EMAILS,
+            ...(Array.isArray(parsed.adminEmails)
+              ? parsed.adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean)
+              : []),
+          ])
+        );
         return {
           ...createInitialStore(),
           ...parsed,
+          adminEmails: mergedAdminEmails,
           dirty: parsed.dirty || {
             classes: false,
             subjectIds: [],
@@ -241,8 +254,8 @@ export async function verifyFirebaseAdminIdToken(
     };
     const u = data.users?.[0];
     if (!u || !u.localId || !u.email || !u.emailVerified) return null;
-    const lowerEmail = u.email.toLowerCase();
-    if (!store.adminEmails.includes(lowerEmail) && lowerEmail !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    const lowerEmail = u.email.trim().toLowerCase();
+    if (!store.adminEmails.includes(lowerEmail) && !BOOTSTRAPPED_ADMIN_EMAILS.includes(lowerEmail)) {
       return null;
     }
     return { uid: u.localId, email: lowerEmail };

@@ -23,6 +23,7 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   db as firestore,
   handleFirestoreError,
+  isBootstrappedAdminEmailAddress,
   OperationType,
 } from '../firebase';
 import {
@@ -82,7 +83,7 @@ export async function ensureAuthProfileAndBootstrap(
   const email = (firebaseUser.email || '').trim().toLowerCase();
   const displayName = (firebaseUser.displayName || email.split('@')[0] || 'Admin Sekolah').slice(0, 120);
   const isBootstrappedAdmin =
-    Boolean(firebaseUser.emailVerified) && email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    Boolean(firebaseUser.emailVerified) && isBootstrappedAdminEmailAddress(email);
 
   // 1. Check /admins/{uid}
   let adminDocExists = false;
@@ -119,6 +120,14 @@ export async function ensureAuthProfileAndBootstrap(
     const accSnap = await getDoc(accountRef);
     if (accSnap.exists()) {
       const data = accSnap.data();
+      if (data.role !== 'admin') {
+        await updateDoc(accountRef, {
+          displayName,
+          role: 'admin',
+          schoolUserId: String(data.schoolUserId || 'usr-admin'),
+          updatedAt: serverTimestamp(),
+        });
+      }
       account = {
         uid,
         email: String(data.email || email),

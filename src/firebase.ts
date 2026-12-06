@@ -3,7 +3,16 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'ahmadwibowo62@guru.sma.belajar.id';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'wahyu.wibowo@smkn1sidayu.sch.id';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'wahyu.wibowo@smkn1sidayu.sch.id',
+  'ahmadwibowo62@guru.sma.belajar.id',
+];
+
+export function isBootstrappedAdminEmailAddress(email?: string | null): boolean {
+  if (!email) return false;
+  return BOOTSTRAPPED_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}
 
 const app = initializeApp(firebaseConfig);
 
