@@ -490,7 +490,11 @@ export function savePackageInStore(
   }
   const safePkg: AssessmentPackage = {
     ...pkg,
-    teacherId: existing ? existing.teacherId : session.userId,
+    teacherId: existing
+      ? existing.teacherId
+      : session.role === 'admin' && pkg.teacherId
+        ? pkg.teacherId
+        : session.userId,
     updatedAt: new Date().toISOString(),
   };
 
@@ -556,7 +560,7 @@ export function saveAttemptInStore(
     return { ok: true, attempt: safeAttempt };
   }
 
-  if (session.role === 'guru') {
+  if (session.role === 'guru' || session.role === 'admin') {
     if (!existing) {
       return { ok: false, status: 404, error: 'Data pengerjaan murid tidak ditemukan.' };
     }

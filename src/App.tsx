@@ -594,7 +594,23 @@ export function App() {
               ? { ...u, subjectIds: [...(u.subjectIds || []), existing.id] }
               : u
           );
-          updateUsers(nextUsers);
+          if (isFbAdmin || isServerAdmin) {
+            updateUsers(nextUsers);
+          } else if (schoolSession) {
+            setDb((prev) => ({ ...prev, users: nextUsers }));
+            pendingSubjectSyncRef.current = pendingSubjectSyncRef.current
+              .then(async () => {
+                await fetch('/api/data/subjects', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${schoolSession.token}`,
+                  },
+                  body: JSON.stringify({ subject: existing }),
+                });
+              })
+              .catch(() => {});
+          }
         }
       }
       return existing.id;

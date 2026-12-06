@@ -121,8 +121,14 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
   const handleSaveUser = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUsername = formUsername.trim().toLowerCase();
-    if (!formName.trim() || !cleanUsername || !formPassword.trim()) {
-      onNotify('error', 'Data belum lengkap', 'Nama, username, dan kata sandi wajib diisi.');
+    if (!formName.trim() || !cleanUsername || (!editingUser && !formPassword.trim())) {
+      onNotify(
+        'error',
+        'Data belum lengkap',
+        editingUser
+          ? 'Nama lengkap dan username wajib diisi.'
+          : 'Nama, username, dan kata sandi wajib diisi.'
+      );
       return;
     }
 
@@ -546,12 +552,15 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {editingUser ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi'}
+                  </label>
                   <input
                     type="text"
-                    required
+                    required={!editingUser}
                     value={formPassword}
                     onChange={(e) => setFormPassword(e.target.value)}
+                    placeholder={editingUser ? 'Kosongkan jika tidak diubah' : 'Masukkan kata sandi'}
                     className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
                   />
                 </div>

@@ -115,6 +115,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
     if (!res.ok || !data.token || !data.user || !data.db) {
       if (data.code === 'ADMIN_NOT_CLAIMED') {
         setLoginMode('admin');
+      } else if (res.status === 403 && data.error?.includes('Guru Mapel')) {
+        setLoginMode('school');
+        setRoleFilter('guru');
+        setUsername(payload.username);
       }
       setErrorMsg(
         data.error ||
@@ -244,8 +248,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
           'Pop-up Google diblokir peramban. Izinkan pop-up atau gunakan akses Admin dengan kata sandi di bawah.'
         );
       } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
         setErrorMsg(
-          'Domain pratinjau belum terdaftar di Firebase Authorized Domains. Silakan gunakan masuk Admin dengan kata sandi di bawah.'
+          `Domain "${host || 'pratinjau'}" belum terdaftar di Firebase Authorized Domains. Gunakan login Admin dengan username & kata sandi di atas, atau daftarkan domain ini di Firebase Console.`
         );
       } else {
         setErrorMsg(
@@ -495,33 +500,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </form>
           ) : (
             <div className="space-y-4 pt-1">
-              <button
-                type="button"
-                disabled={isSigningInAdmin}
-                onClick={handleAdminGoogleSignIn}
-                className="w-full py-3 px-4 bg-[#0f2942] hover:bg-[#163a5c] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2.5 min-h-[46px]"
-              >
-                {isSigningInAdmin ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Menghubungkan Email Admin...
-                  </>
-                ) : (
-                  <>
-                    <Cloud className="w-4 h-4 text-teal-300" />
-                    Masuk Admin dengan Email Google
-                  </>
-                )}
-              </button>
-
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-slate-200" />
-                <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
-                  atau akun Admin lokal
-                </span>
-                <div className="flex-grow border-t border-slate-200" />
-              </div>
-
               {adminStatusLoading ? (
                 <div className="py-4 flex items-center justify-center gap-2 text-xs text-slate-500">
                   <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
@@ -582,7 +560,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmittingAdminLocal}
-                    className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                    className="w-full py-2.5 px-4 bg-[#0f2942] hover:bg-[#163a5c] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[44px]"
                   >
                     {isSubmittingAdminLocal ? (
                       <>
@@ -607,7 +585,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       Atur Kata Sandi Admin Pertama Kali
                     </p>
                     <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                      Buat kata sandi untuk username <span className="font-mono font-semibold text-slate-900">admin</span> agar dapat masuk tanpa Email Google.
+                      Buat kata sandi untuk username <span className="font-mono font-semibold text-slate-900">admin</span> agar dapat langsung masuk.
                     </p>
                   </div>
                   <div>
@@ -649,7 +627,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <button
                     type="submit"
                     disabled={isSubmittingAdminLocal}
-                    className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[42px]"
+                    className="w-full py-2.5 px-4 bg-[#0f2942] hover:bg-[#163a5c] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[42px]"
                   >
                     {isSubmittingAdminLocal ? (
                       <>
@@ -672,6 +650,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <p>{displayedError}</p>
                 </div>
               )}
+
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
+                  atau sinkronisasi cloud
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              <button
+                type="button"
+                disabled={isSigningInAdmin}
+                onClick={handleAdminGoogleSignIn}
+                className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 text-slate-800 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[42px]"
+              >
+                {isSigningInAdmin ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
+                    Menghubungkan Email Google...
+                  </>
+                ) : (
+                  <>
+                    <Cloud className="w-4 h-4 text-teal-600" />
+                    Masuk Admin dengan Email Google
+                  </>
+                )}
+              </button>
             </div>
           )}
 
