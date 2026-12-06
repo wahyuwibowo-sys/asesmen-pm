@@ -132,12 +132,12 @@ function rebalanceSumatifDraft(questions: SumatifQuestion[]): SumatifQuestion[] 
 
 function parseBulkPgText(
   rawText: string,
-  targetStage: 'awal' | 'sumatif',
+  targetStage: 'awal' | 'formatif' | 'sumatif',
   defaultPoints: number
-): { initial: InitialQuestion[]; sumatif: SumatifQuestion[]; error?: string } {
+): { initial: InitialQuestion[]; questions: SumatifQuestion[]; error?: string } {
   const normalized = rawText.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
-    return { initial: [], sumatif: [], error: 'Teks soal masih kosong.' };
+    return { initial: [], questions: [], error: 'Teks soal masih kosong.' };
   }
 
   const blocks = normalized
@@ -146,7 +146,8 @@ function parseBulkPgText(
     .filter(Boolean);
 
   const initial: InitialQuestion[] = [];
-  const sumatif: SumatifQuestion[] = [];
+  const questions: SumatifQuestion[] = [];
+  const qPrefix = targetStage === 'formatif' ? 'fq' : 'sq';
 
   for (const block of blocks) {
     const lines = block
@@ -231,8 +232,8 @@ function parseBulkPgText(
           correctOptionId: builtOptions[sortedIdx[0]].id,
         });
       } else if (sortedIdx.length > 1) {
-        sumatif.push({
-          id: generateId('sq'),
+        questions.push({
+          id: generateId(qPrefix),
           type: 'pgk',
           prompt: promptText,
           points: defaultPoints,
@@ -240,8 +241,8 @@ function parseBulkPgText(
           correctOptionIds: sortedIdx.map((i) => builtOptions[i].id),
         });
       } else {
-        sumatif.push({
-          id: generateId('sq'),
+        questions.push({
+          id: generateId(qPrefix),
           type: 'pg',
           prompt: promptText,
           points: defaultPoints,
@@ -249,9 +250,9 @@ function parseBulkPgText(
           correctOptionId: builtOptions[sortedIdx[0]].id,
         });
       }
-    } else if (targetStage === 'sumatif') {
-      sumatif.push({
-        id: generateId('sq'),
+    } else if (targetStage === 'formatif' || targetStage === 'sumatif') {
+      questions.push({
+        id: generateId(qPrefix),
         type: 'uraian',
         prompt: promptText,
         points: defaultPoints,
@@ -266,16 +267,16 @@ function parseBulkPgText(
     }
   }
 
-  if (initial.length === 0 && sumatif.length === 0) {
+  if (initial.length === 0 && questions.length === 0) {
     return {
       initial: [],
-      sumatif: [],
+      questions: [],
       error:
         'Tidak ada soal yang berhasil dibaca. Pisahkan antar soal dengan 1 baris kosong dan gunakan format A. B. C. D. serta Kunci: A.',
     };
   }
 
-  return { initial, sumatif };
+  return { initial, questions };
 }
 
 export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
@@ -342,8 +343,9 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
   // Composer State (Left Panel)
   const [inputMode, setInputMode] = useState<'form' | 'bulk' | 'ai'>(initialInputMode);
   const [composerStage, setComposerStage] = useState<'awal' | 'formatif' | 'sumatif'>('sumatif');
+  const [formatifSubMode, setFormatifSubMode] = useState<'soal' | 'kasus'>('soal');
 
-  // Asesmen Awal & Sumatif single-question builder state
+  // Asesmen Awal, Formatif & Sumatif single-question builder state
   const [awalScoringMode, setAwalScoringMode] = useState<'kunci' | 'skala'>('kunci');
   const [questionType, setQuestionType] = useState<QuestionType>('pg');
   const [promptText, setPromptText] = useState('');
@@ -362,7 +364,7 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
   const [newReflectionText, setNewReflectionText] = useState('');
 
   // Bulk text importer state
-  const [bulkStage, setBulkStage] = useState<'awal' | 'sumatif'>('sumatif');
+  const [bulkStage, setBulkStage] = useState<'awal' | 'formatif' | 'sumatif'>('sumatif');
   const [bulkPoints, setBulkPoints] = useState<number>(20);
   const [bulkText, setBulkText] = useState('');
 
@@ -444,7 +446,7 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
     setFormError('');
   };
 
-  const handleAddInitialOrSumatif = (e: React.FormEvent) => {
+  const handleAddQuestion = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -489,10 +491,10 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
       return;
     }
 
-    // Sumatif question validation & creation
+    const isFormatifQuestion = composerStage === 'formatif';
     const safePoints = Math.max(1, Number(pointsValue) || 20);
-    const newSumatif: SumatifQuestion = {
-      id: generateId('sq'),
+    const builtQuestion: SumatifQuestion = {
+      id: generateId(isFormatifQuestion ? 'fq' : 'sq'),
       type: questionType,
       prompt: cleanPrompt,
       points: safePoints,
@@ -506,8 +508,8 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
       }
       const builtOpts = filledOpts.map((o) => ({ id: generateId('so'), text: o.text.trim() }));
       const correctIdx = filledOpts.findIndex((o) => o.isCorrect);
-      newSumatif.options = builtOpts;
-      newSumatif.correctOptionId = builtOpts[correctIdx >= 0 ? correctIdx : 0].id;
+      builtQuestion.options = builtOpts;
+      builtQuestion.correctOptionId = builtOpts[correctIdx >= 0 ? correctIdx : 0].id;
     } else if (questionType === 'pgk') {
       const filledOpts = optionsRows.filter((o) => o.text.trim().length > 0);
       if (filledOpts.length < 2) {
@@ -522,15 +524,15 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
         setFormError('Centang minimal 1 kunci jawaban benar pada PG Kompleks.');
         return;
       }
-      newSumatif.options = builtOpts;
-      newSumatif.correctOptionIds = checkedIds;
+      builtQuestion.options = builtOpts;
+      builtQuestion.correctOptionIds = checkedIds;
     } else if (questionType === 'bsm') {
       const filledStatements = statementsRows.filter((s) => s.text.trim().length > 0);
       if (filledStatements.length < 1) {
         setFormError('Isi minimal 1 pernyataan Benar/Salah.');
         return;
       }
-      newSumatif.statements = filledStatements.map((s) => ({
+      builtQuestion.statements = filledStatements.map((s) => ({
         id: generateId('st'),
         text: s.text.trim(),
         isTrue: s.isTrue,
@@ -543,20 +545,36 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
         setFormError('Menjodohkan membutuhkan minimal 2 pasangan premis kiri dan jawaban kanan.');
         return;
       }
-      newSumatif.matchingPairs = filledPairs.map((p) => ({
+      builtQuestion.matchingPairs = filledPairs.map((p) => ({
         id: generateId('mp'),
         leftText: p.leftText.trim(),
         rightText: p.rightText.trim(),
       }));
     } else {
-      newSumatif.keywords = uraianKeywords
+      builtQuestion.keywords = uraianKeywords
         .split(',')
         .map((k) => k.trim())
         .filter(Boolean);
-      newSumatif.rubricHint = uraianRubric.trim();
+      builtQuestion.rubricHint = uraianRubric.trim();
     }
 
-    setDraftSumatif((prev) => [...prev, newSumatif]);
+    if (isFormatifQuestion) {
+      const nextCount = (draftFormative.questions || []).length + 1;
+      setDraftFormative((prev) => ({
+        ...prev,
+        questions: [...(prev.questions || []), builtQuestion],
+      }));
+      setPreviewTab('formatif');
+      resetQuestionFields();
+      onNotify(
+        'success',
+        'Soal Latihan Formatif ditambahkan',
+        `${nextCount} butir soal formatif di daftar draft.`
+      );
+      return;
+    }
+
+    setDraftSumatif((prev) => [...prev, builtQuestion]);
     setPreviewTab('sumatif');
     resetQuestionFields();
     onNotify('success', 'Soal Sumatif ditambahkan', `${draftSumatif.length + 1} butir di daftar draft.`);
@@ -638,12 +656,23 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
         `${result.initial.length} soal Asesmen Awal diimpor`,
         'Silakan periksa pratinjau di sebelah kanan.'
       );
+    } else if (bulkStage === 'formatif') {
+      setDraftFormative((prev) => ({
+        ...prev,
+        questions: [...(prev.questions || []), ...result.questions],
+      }));
+      setPreviewTab('formatif');
+      onNotify(
+        'success',
+        `${result.questions.length} soal Latihan Formatif diimpor`,
+        'Silakan periksa pratinjau di sebelah kanan.'
+      );
     } else {
-      setDraftSumatif((prev) => [...prev, ...result.sumatif]);
+      setDraftSumatif((prev) => [...prev, ...result.questions]);
       setPreviewTab('sumatif');
       onNotify(
         'success',
-        `${result.sumatif.length} soal Sumatif diimpor`,
+        `${result.questions.length} soal Sumatif diimpor`,
         'Silakan periksa pratinjau di sebelah kanan.'
       );
     }
@@ -659,8 +688,11 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
   const handleGenerateWithAi = async () => {
     setFormError('');
     const cleanTopic = topic.trim();
-    if (!cleanTopic) {
-      setFormError('Isi Topik / Judul Materi pada kartu di atas sebelum menjalankan Generator AI.');
+    const cleanTp = learningObjectives.trim();
+    if (!cleanTopic && !cleanTp) {
+      setFormError(
+        'Isi Topik / Judul Materi atau Tujuan Pembelajaran (TP) terlebih dahulu sebelum menjalankan Generator AI.'
+      );
       return;
     }
 
@@ -681,7 +713,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
           subjectName: getSubjectName(),
           kelasTarget: resolvedKelasTarget || 'Kelas X SMK',
           topic: cleanTopic,
-          learningObjectives: learningObjectives.trim(),
+          learningObjectives: cleanTp,
           initialCount: aiInitialCount,
           includeFormatif: aiIncludeFormatif,
           sumatifCount: aiSumatifCount,
@@ -691,16 +723,28 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
         }),
       });
 
-      const payload = (await res.json().catch(() => ({}))) as {
+      const rawBody = await res.text();
+      let payload: {
         error?: string;
         learningObjectives?: string;
         initialQuestions?: InitialQuestion[];
         formative?: FormativeConfig | null;
         sumatifQuestions?: SumatifQuestion[];
-      };
+      } = {};
+      if (rawBody) {
+        try {
+          payload = JSON.parse(rawBody) as typeof payload;
+        } catch {
+          // non-JSON upstream error body
+        }
+      }
 
       if (!res.ok) {
-        const errMsg = payload.error || `Permintaan AI gagal (kode ${res.status}).`;
+        const fallbackDetail =
+          res.status === 403
+            ? 'Akses ditolak (403). Pastikan proyek/API key di Settings > Secrets sudah memiliki billing aktif dan bukan akun/proyek tanpa kuota.'
+            : `Permintaan AI gagal (kode ${res.status}).`;
+        const errMsg = payload.error || fallbackDetail;
         setFormError(errMsg);
         onNotify('error', 'Generasi soal AI gagal', errMsg);
         return;
@@ -724,7 +768,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
             casePrompt: prev.casePrompt || genFormative.casePrompt,
             checklistItems: [...prev.checklistItems, ...genFormative.checklistItems],
             reflectionQuestions: [...prev.reflectionQuestions, ...genFormative.reflectionQuestions],
-            questions: [],
+            questions: [...(prev.questions || []), ...(genFormative.questions || [])],
           }));
         }
       } else {
@@ -764,16 +808,22 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
     });
   };
 
+  const formativeQuestions = draftFormative.questions || [];
+  const hasCaseOrReflection = Boolean(
+    draftFormative.caseScenario ||
+      draftFormative.caseTitle ||
+      draftFormative.casePrompt ||
+      draftFormative.checklistItems.length > 0 ||
+      draftFormative.reflectionQuestions.length > 0
+  );
+
   const totalDraftItems =
     draftInitial.length +
     draftSumatif.length +
-    (draftFormative.caseScenario ||
-    draftFormative.caseTitle ||
-    draftFormative.checklistItems.length > 0 ||
-    draftFormative.reflectionQuestions.length > 0
-      ? 1
-      : 0);
+    formativeQuestions.length +
+    (hasCaseOrReflection ? 1 : 0);
 
+  const totalFormativePoints = formativeQuestions.reduce((acc, q) => acc + (q.points || 0), 0);
   const totalSumatifPoints = draftSumatif.reduce((acc, q) => acc + (q.points || 0), 0);
 
   const handleApplyAsNewPackage = () => {
@@ -824,7 +874,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
         casePrompt: draftFormative.casePrompt,
         checklistItems: draftFormative.checklistItems,
         reflectionQuestions: draftFormative.reflectionQuestions,
-        questions: [],
+        questions: formativeQuestions,
       },
       sumatifQuestions: draftSumatif,
     };
@@ -844,7 +894,8 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
         draftFormative.caseScenario ||
         draftFormative.casePrompt ||
         draftFormative.checklistItems.length > 0 ||
-        draftFormative.reflectionQuestions.length > 0
+        draftFormative.reflectionQuestions.length > 0 ||
+        formativeQuestions.length > 0
     );
 
     const updated: AssessmentPackage = {
@@ -872,6 +923,10 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                 draftFormative.reflectionQuestions.length > 0
                   ? draftFormative.reflectionQuestions
                   : existing.formative.reflectionQuestions,
+              questions:
+                formativeQuestions.length > 0
+                  ? formativeQuestions
+                  : existing.formative.questions || [],
             }
           : {
               ...existing.formative,
@@ -886,6 +941,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                 ...existing.formative.reflectionQuestions,
                 ...draftFormative.reflectionQuestions,
               ],
+              questions: [...(existing.formative.questions || []), ...formativeQuestions],
             }
         : existing.formative,
       sumatifQuestions:
@@ -1122,20 +1178,21 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   </div>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Tujuan Pembelajaran (Opsional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={learningObjectives}
-                    onChange={(e) => setLearningObjectives(e.target.value)}
-                    placeholder="Tuliskan kompetensi yang dicapai murid pada paket asesmen ini..."
-                    className="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-                  />
-                </div>
               </>
             )}
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tujuan Pembelajaran (TP) — Acuan Penyusunan Soal
+              </label>
+              <textarea
+                rows={2}
+                value={learningObjectives}
+                onChange={(e) => setLearningObjectives(e.target.value)}
+                placeholder="Contoh: Murid mampu menganalisis konsep dan menerapkan langkah penyelesaian masalah sesuai standar kerja..."
+                className="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+              />
+            </div>
           </div>
         </div>
 
@@ -1215,6 +1272,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   type="button"
                   onClick={() => {
                     setComposerStage('formatif');
+                    setPointsValue(20);
                     setFormError('');
                   }}
                   className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
@@ -1242,7 +1300,40 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                 </button>
               </div>
 
-              {composerStage === 'formatif' ? (
+              {composerStage === 'formatif' && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-teal-50/70 border border-teal-200/80 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormatifSubMode('soal');
+                      setFormError('');
+                    }}
+                    className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      formatifSubMode === 'soal'
+                        ? 'bg-white text-[#0f2942] shadow-xs'
+                        : 'text-teal-800 hover:text-[#0f2942]'
+                    }`}
+                  >
+                    Soal Latihan Formatif ({formativeQuestions.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormatifSubMode('kasus');
+                      setFormError('');
+                    }}
+                    className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      formatifSubMode === 'kasus'
+                        ? 'bg-white text-[#0f2942] shadow-xs'
+                        : 'text-teal-800 hover:text-[#0f2942]'
+                    }`}
+                  >
+                    Studi Kasus & Refleksi
+                  </button>
+                </div>
+              )}
+
+              {composerStage === 'formatif' && formatifSubMode === 'kasus' ? (
                 <div className="space-y-4">
                   <div className="space-y-3">
                     <div>
@@ -1338,7 +1429,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleAddInitialOrSumatif} className="space-y-4">
+                <form onSubmit={handleAddQuestion} className="space-y-4">
                   {/* Question Type / Mode Row */}
                   {composerStage === 'awal' ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1373,7 +1464,9 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="sm:col-span-2">
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Bentuk Soal Sumatif
+                          {composerStage === 'formatif'
+                            ? 'Bentuk Soal Latihan Formatif'
+                            : 'Bentuk Soal Sumatif'}
                         </label>
                         <select
                           value={questionType}
@@ -1420,14 +1513,14 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                     />
                   </div>
 
-                  {/* Options for Awal PG OR Sumatif PG / PGK */}
+                  {/* Options for Awal PG OR Formatif/Sumatif PG & PGK */}
                   {(composerStage === 'awal' || questionType === 'pg' || questionType === 'pgk') && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-slate-700">
                           {composerStage === 'awal' && awalScoringMode === 'skala'
                             ? 'Opsi Jawaban & Bobot Kesiapan'
-                            : questionType === 'pgk' && composerStage === 'sumatif'
+                            : questionType === 'pgk' && composerStage !== 'awal'
                               ? 'Centang Semua Kunci Jawaban Benar'
                               : 'Pilih 1 Kunci Jawaban Benar'}
                         </span>
@@ -1455,14 +1548,14 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                           {!(composerStage === 'awal' && awalScoringMode === 'skala') && (
                             <input
                               type={
-                                composerStage === 'sumatif' && questionType === 'pgk'
+                                composerStage !== 'awal' && questionType === 'pgk'
                                   ? 'checkbox'
                                   : 'radio'
                               }
                               name="composer-pg-correct"
                               checked={opt.isCorrect}
                               onChange={() => {
-                                if (composerStage === 'sumatif' && questionType === 'pgk') {
+                                if (composerStage !== 'awal' && questionType === 'pgk') {
                                   setOptionsRows((prev) =>
                                     prev.map((row) =>
                                       row.tempId === opt.tempId
@@ -1536,7 +1629,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   )}
 
                   {/* BSM Statements */}
-                  {composerStage === 'sumatif' && questionType === 'bsm' && (
+                  {composerStage !== 'awal' && questionType === 'bsm' && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-slate-700">
@@ -1604,7 +1697,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   )}
 
                   {/* Menjodohkan Pairs */}
-                  {composerStage === 'sumatif' && questionType === 'jodoh' && (
+                  {composerStage !== 'awal' && questionType === 'jodoh' && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-slate-700">
@@ -1673,7 +1766,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   )}
 
                   {/* Uraian Keywords & Rubric */}
-                  {composerStage === 'sumatif' && questionType === 'uraian' && (
+                  {composerStage !== 'awal' && questionType === 'uraian' && (
                     <div className="space-y-3">
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1707,7 +1800,11 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                     className="w-full py-2.5 px-4 text-xs sm:text-sm font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
                   >
                     <Plus className="w-4 h-4 text-teal-300" />
-                    Tambahkan ke Daftar Soal
+                    {composerStage === 'awal'
+                      ? 'Tambahkan Soal Awal ke Draft'
+                      : composerStage === 'formatif'
+                        ? 'Tambahkan Soal Formatif ke Draft'
+                        : 'Tambahkan Soal Sumatif ke Draft'}
                   </button>
                 </form>
               )}
@@ -1722,10 +1819,11 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   </label>
                   <select
                     value={bulkStage}
-                    onChange={(e) => setBulkStage(e.target.value as 'awal' | 'sumatif')}
+                    onChange={(e) => setBulkStage(e.target.value as 'awal' | 'formatif' | 'sumatif')}
                     className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-xl"
                   >
                     <option value="sumatif">3. Asesmen Sumatif (PG / PGK / Uraian)</option>
+                    <option value="formatif">2. Latihan Formatif (PG / PGK / Uraian)</option>
                     <option value="awal">1. Asesmen Awal (Pilihan Ganda)</option>
                   </select>
                 </div>
@@ -1768,7 +1866,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   Gunakan tanda <code className="font-mono font-semibold text-slate-700">*</code> di
                   depan opsi benar (misal <code className="font-mono">*B.</code>) atau baris{' '}
                   <code className="font-mono font-semibold text-slate-700">Kunci: A, C</code> untuk
-                  PG Kompleks. Soal tanpa opsi pada Sumatif otomatis masuk sebagai Uraian.
+                  PG Kompleks. Soal tanpa opsi pada Formatif atau Sumatif otomatis masuk sebagai Uraian.
                 </p>
               </div>
 
@@ -1965,23 +2063,38 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                 )}
               </p>
               <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-                {draftInitial.length} Awal (PG) ·{' '}
-                {draftFormative.caseScenario || draftFormative.caseTitle
-                  ? '1 Studi Kasus'
-                  : '0 Kasus'}{' '}
-                · {draftSumatif.length} Sumatif ({totalSumatifPoints} poin)
+                {draftInitial.length} Awal · {formativeQuestions.length} Formatif
+                {draftFormative.caseScenario || draftFormative.caseTitle ? ' + Kasus' : ''} ·{' '}
+                {draftSumatif.length} Sumatif ({totalSumatifPoints} poin)
               </p>
             </div>
 
-            {draftSumatif.length > 0 && totalSumatifPoints !== 100 && (
+            {previewTab === 'formatif' && formativeQuestions.length > 0 && totalFormativePoints !== 100 ? (
               <button
                 type="button"
-                onClick={() => setDraftSumatif((prev) => rebalanceSumatifDraft(prev))}
+                onClick={() =>
+                  setDraftFormative((prev) => ({
+                    ...prev,
+                    questions: rebalanceSumatifDraft(prev.questions || []),
+                  }))
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl whitespace-nowrap"
               >
                 <Scale className="w-3.5 h-3.5 text-teal-600" />
-                Samakan Bobot 100
+                Samakan Bobot Formatif 100
               </button>
+            ) : (
+              draftSumatif.length > 0 &&
+              totalSumatifPoints !== 100 && (
+                <button
+                  type="button"
+                  onClick={() => setDraftSumatif((prev) => rebalanceSumatifDraft(prev))}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl whitespace-nowrap"
+                >
+                  <Scale className="w-3.5 h-3.5 text-teal-600" />
+                  Samakan Bobot 100
+                </button>
+              )
             )}
           </div>
 
@@ -2043,7 +2156,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Formatif
+            Formatif ({formativeQuestions.length})
           </button>
           <button
             type="button"
@@ -2137,21 +2250,141 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
             <div className="space-y-4">
               {!draftFormative.caseTitle &&
               !draftFormative.caseScenario &&
+              !draftFormative.casePrompt &&
               draftFormative.checklistItems.length === 0 &&
-              draftFormative.reflectionQuestions.length === 0 ? (
+              draftFormative.reflectionQuestions.length === 0 &&
+              formativeQuestions.length === 0 ? (
                 <div className="py-8 text-center space-y-2">
                   <FileText className="w-8 h-8 text-slate-300 mx-auto" />
                   <p className="text-sm font-semibold text-slate-800">
                     Belum ada instrumen Formatif di draft
                   </p>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Pilih tahap <strong>2. Formatif</strong> di panel kiri untuk memasukkan studi
-                    kasus, ceklis penilaian diri, dan pertanyaan refleksi.
+                    Pilih tahap <strong>2. Formatif</strong> di panel kiri untuk menambahkan soal
+                    latihan formatif, studi kasus, ceklis penilaian diri, atau pertanyaan refleksi.
                   </p>
                 </div>
               ) : (
                 <>
-                  {(draftFormative.caseTitle || draftFormative.caseScenario) && (
+                  {formativeQuestions.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-800">
+                          Soal Latihan Formatif ({formativeQuestions.length} butir ·{' '}
+                          <span className="font-mono tabular-nums text-teal-700">
+                            {totalFormativePoints} poin
+                          </span>
+                          )
+                        </p>
+                      </div>
+                      {formativeQuestions.map((q, idx) => (
+                        <div
+                          key={q.id}
+                          className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono font-bold text-[#0f2942]">
+                              Formatif #{idx + 1} · {getShortTypeLabel(q.type)}
+                            </span>
+                            <div className="flex items-center gap-3">
+                              <span className="font-mono font-semibold text-teal-700 tabular-nums">
+                                {q.points} poin
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftFormative((prev) => ({
+                                    ...prev,
+                                    questions: (prev.questions || []).filter(
+                                      (item) => item.id !== q.id
+                                    ),
+                                  }))
+                                }
+                                className="text-rose-600 hover:text-rose-700"
+                                title="Hapus soal formatif"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <p className="text-sm font-semibold text-slate-900 whitespace-pre-line">
+                            {q.prompt}
+                          </p>
+
+                          {(q.type === 'pg' || q.type === 'pgk') && (
+                            <ul className="space-y-1 text-xs">
+                              {(q.options || []).map((opt, oIdx) => {
+                                const isCorrect =
+                                  q.type === 'pg'
+                                    ? q.correctOptionId === opt.id
+                                    : (q.correctOptionIds || []).includes(opt.id);
+                                return (
+                                  <li
+                                    key={opt.id}
+                                    className={
+                                      isCorrect
+                                        ? 'font-bold text-emerald-700'
+                                        : 'text-slate-600'
+                                    }
+                                  >
+                                    {String.fromCharCode(65 + oIdx)}. {opt.text}{' '}
+                                    {isCorrect ? '(Kunci Benar)' : ''}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+
+                          {q.type === 'bsm' && (
+                            <ul className="space-y-1 text-xs text-slate-700">
+                              {(q.statements || []).map((st, sIdx) => (
+                                <li key={st.id} className="flex items-center justify-between gap-2">
+                                  <span>
+                                    {sIdx + 1}. {st.text}
+                                  </span>
+                                  <span
+                                    className={`font-semibold shrink-0 ${
+                                      st.isTrue ? 'text-emerald-700' : 'text-rose-700'
+                                    }`}
+                                  >
+                                    {st.isTrue ? 'Benar' : 'Salah'}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {q.type === 'jodoh' && (
+                            <ul className="space-y-1 text-xs text-slate-700">
+                              {(q.matchingPairs || []).map((mp, mIdx) => (
+                                <li key={mp.id}>
+                                  {mIdx + 1}. <strong>{mp.leftText}</strong> ↔ {mp.rightText}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {q.type === 'uraian' && (
+                            <div className="text-xs text-slate-600 space-y-1">
+                              {q.keywords && q.keywords.length > 0 && (
+                                <p>
+                                  <span className="font-semibold">Kata kunci:</span>{' '}
+                                  <span className="font-mono">{q.keywords.join(', ')}</span>
+                                </p>
+                              )}
+                              {q.rubricHint && (
+                                <p>
+                                  <span className="font-semibold">Rubrik:</span> {q.rubricHint}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(draftFormative.caseTitle || draftFormative.caseScenario || draftFormative.casePrompt) && (
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-bold text-teal-700">Studi Kasus Kontekstual</p>

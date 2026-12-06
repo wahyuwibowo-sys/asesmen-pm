@@ -853,14 +853,14 @@ export const GuruPackageEditor: React.FC<GuruPackageEditorProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('formatif')}
-          className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold transition-colors ${
+          className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
             activeTab === 'formatif'
               ? 'bg-white text-[#0f2942] shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <FileText className="w-4 h-4 text-teal-600" />
-          2. Formatif: Studi Kasus
+          <FileText className="w-4 h-4 text-teal-600 shrink-0" />
+          2. Formatif ({formativeQuestions.length} Soal)
         </button>
         <button
           type="button"
@@ -1377,6 +1377,51 @@ export const GuruPackageEditor: React.FC<GuruPackageEditorProps> = ({
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Bank Soal Latihan Formatif */}
+          <div className="space-y-5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Bank Soal Latihan Formatif ({formativeQuestions.length} butir · Total Bobot{' '}
+                  <span className="font-mono tabular-nums">{totalFormativePoints}</span> poin)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Latihan soal bertahap untuk umpan balik belajar murid di Tahap 2 (mendukung 5 bentuk soal: PG, PG Kompleks, B/S Majemuk, Menjodohkan, dan Uraian).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {QUESTION_TYPES.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => addFormativeQuestion(t)}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] rounded-xl whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {getShortTypeLabel(t)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {formativeQuestions.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-500">
+                Belum ada soal latihan formatif. Gunakan tombol di atas untuk menambahkan soal PG, PG Kompleks, Benar/Salah Majemuk, Menjodohkan, atau Uraian.
+              </div>
+            ) : (
+              formativeQuestions.map((q, idx) => (
+                <SharedQuestionEditor
+                  key={q.id}
+                  index={idx}
+                  labelPrefix="Soal Formatif"
+                  question={q}
+                  onChange={(updater) => updateFormativeQuestion(q.id, updater)}
+                  onRemove={() => removeFormativeQuestion(q.id)}
+                />
+              ))
+            )}
           </div>
         </div>
       )}

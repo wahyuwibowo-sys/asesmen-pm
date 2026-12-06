@@ -120,14 +120,16 @@ function shouldRetryAsVertexExpress(err: unknown, apiKey: string): boolean {
   if (!apiKey.startsWith('AQ.')) return false;
   const msg = err instanceof Error ? err.message : String(err ?? '');
   const lower = msg.toLowerCase();
+  if (lower.includes('free tier is not available') || lower.includes('billing')) {
+    return false;
+  }
   return (
     lower.includes('api key not valid') ||
     lower.includes('api_key_invalid') ||
     lower.includes('api keys are not supported') ||
     lower.includes('unauthenticated') ||
     lower.includes('401') ||
-    lower.includes('400') ||
-    lower.includes('403')
+    lower.includes('400')
   );
 }
 
@@ -149,11 +151,18 @@ function parseGeminiUpstreamError(err: unknown): { status: number; message: stri
         'Kunci API Gemini tidak valid atau ditolak oleh server Google. Silakan periksa kembali kunci pada panel Settings > Secrets.',
     };
   }
+  if (lower.includes('free tier is not available') || lower.includes('set up billing')) {
+    return {
+      status: 403,
+      message:
+        'Proyek API Gemini saat ini belum mendukung free tier (memerlukan billing aktif). Silakan pilih atau pasang API key yang sudah memiliki billing aktif pada panel Settings > Secrets.',
+    };
+  }
   if (lower.includes('403') || lower.includes('permission_denied')) {
     return {
       status: 403,
       message:
-        'Akses API Gemini ditolak (403 PERMISSION_DENIED). Pastikan Gemini API / Vertex AI aktif pada proyek kunci API di panel Settings > Secrets.',
+        'Akses API Gemini ditolak (403 PERMISSION_DENIED). Pastikan Gemini API aktif dan penagihan tersedia pada kunci API di panel Settings > Secrets.',
     };
   }
   if (lower.includes('404') || lower.includes('not_found')) {
@@ -171,6 +180,18 @@ function parseGeminiUpstreamError(err: unknown): { status: number; message: stri
 
 const VALID_QUESTION_TYPES: QuestionType[] = ['pg', 'pgk', 'bsm', 'jodoh', 'uraian'];
 
+interface RawQuestionItem {
+  type?: string;
+  prompt?: string;
+  options?: string[];
+  correctIndex?: number;
+  correctIndices?: number[];
+  statements?: Array<{ text?: string; isTrue?: boolean }>;
+  matchingPairs?: Array<{ leftText?: string; rightText?: string }>;
+  keywords?: string[];
+  rubricHint?: string;
+}
+
 interface GeneratedRawPayload {
   learningObjectives?: string;
   initialQuestions?: Array<{
@@ -184,19 +205,49 @@ interface GeneratedRawPayload {
     casePrompt?: string;
     checklistItems?: string[];
     reflectionQuestions?: string[];
+    questions?: RawQuestionItem[];
   };
-  sumatifQuestions?: Array<{
-    type?: string;
-    prompt?: string;
-    options?: string[];
-    correctIndex?: number;
-    correctIndices?: number[];
-    statements?: Array<{ text?: string; isTrue?: boolean }>;
-    matchingPairs?: Array<{ leftText?: string; rightText?: string }>;
-    keywords?: string[];
-    rubricHint?: string;
-  }>;
+  sumatifQuestions?: RawQuestionItem[];
 }
+
+const QUESTION_ITEM_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    type: {
+      type: Type.STRING,
+      description: 'Salah satu dari: pg, pgk, bsm, jodoh, uraian',
+    },
+    prompt: { type: Type.STRING },
+    options: { type: Type.ARRAY, items: { type: Type.STRING } },
+    correctIndex: { type: Type.INTEGER },
+    correctIndices: { type: Type.ARRAY, items: { type: Type.INTEGER } },
+    statements: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          text: { type: Type.STRING },
+          isTrue: { type: Type.BOOLEAN },
+        },
+        required: ['text', 'isTrue'],
+      },
+    },
+    matchingPairs: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          leftText: { type: Type.STRING },
+          rightText: { type: Type.STRING },
+        },
+        required: ['leftText', 'rightText'],
+      },
+    },
+    keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+    rubricHint: { type: Type.STRING },
+  },
+  required: ['type', 'prompt'],
+};
 
 const ASSESSMENT_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -225,49 +276,16 @@ const ASSESSMENT_RESPONSE_SCHEMA = {
         casePrompt: { type: Type.STRING },
         checklistItems: { type: Type.ARRAY, items: { type: Type.STRING } },
         reflectionQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+        questions: {
+          type: Type.ARRAY,
+          items: QUESTION_ITEM_SCHEMA,
+        },
       },
       required: ['caseTitle', 'caseScenario', 'casePrompt', 'checklistItems', 'reflectionQuestions'],
     },
     sumatifQuestions: {
       type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          type: {
-            type: Type.STRING,
-            description: 'Salah satu dari: pg, pgk, bsm, jodoh, uraian',
-          },
-          prompt: { type: Type.STRING },
-          options: { type: Type.ARRAY, items: { type: Type.STRING } },
-          correctIndex: { type: Type.INTEGER },
-          correctIndices: { type: Type.ARRAY, items: { type: Type.INTEGER } },
-          statements: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                text: { type: Type.STRING },
-                isTrue: { type: Type.BOOLEAN },
-              },
-              required: ['text', 'isTrue'],
-            },
-          },
-          matchingPairs: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                leftText: { type: Type.STRING },
-                rightText: { type: Type.STRING },
-              },
-              required: ['leftText', 'rightText'],
-            },
-          },
-          keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
-          rubricHint: { type: Type.STRING },
-        },
-        required: ['type', 'prompt'],
-      },
+      items: QUESTION_ITEM_SCHEMA,
     },
   },
   required: ['learningObjectives', 'initialQuestions', 'formative', 'sumatifQuestions'],
@@ -281,6 +299,128 @@ function distributePointsTo100(count: number): number[] {
     const extra = remainder > 0 ? 1 : 0;
     if (remainder > 0) remainder -= 1;
     return Math.max(1, base + extra);
+  });
+}
+
+function normalizeQuestionList(
+  rawList: RawQuestionItem[] | undefined,
+  idPrefix: string,
+  allowedTypes: QuestionType[]
+): SumatifQuestion[] {
+  const validRaw = (rawList || []).filter(
+    (q) => typeof q?.prompt === 'string' && q.prompt.trim().length > 0
+  );
+  const pointList = distributePointsTo100(validRaw.length);
+
+  return validRaw.map((q, idx) => {
+    const requestedType = String(q.type || '').toLowerCase() as QuestionType;
+    const type: QuestionType = VALID_QUESTION_TYPES.includes(requestedType)
+      ? requestedType
+      : allowedTypes[idx % allowedTypes.length] || 'pg';
+    const points = pointList[idx] ?? 20;
+    const prompt = q.prompt!.trim();
+
+    if (type === 'pg') {
+      const texts = (q.options || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5);
+      while (texts.length < 4) texts.push(`Pilihan ${texts.length + 1}`);
+      const builtOpts = texts.map((text) => ({ id: generateId('so'), text }));
+      const rawIdx = typeof q.correctIndex === 'number' ? Math.trunc(q.correctIndex) : 0;
+      const safeIdx = rawIdx >= 0 && rawIdx < builtOpts.length ? rawIdx : 0;
+      return {
+        id: generateId(idPrefix),
+        type: 'pg',
+        prompt,
+        points,
+        options: builtOpts,
+        correctOptionId: builtOpts[safeIdx].id,
+      };
+    }
+
+    if (type === 'pgk') {
+      const texts = (q.options || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5);
+      while (texts.length < 4) texts.push(`Pernyataan ${texts.length + 1}`);
+      const builtOpts = texts.map((text) => ({ id: generateId('so'), text }));
+      const validIndices = Array.from(
+        new Set(
+          (q.correctIndices || [])
+            .map((i) => Math.trunc(Number(i)))
+            .filter((i) => i >= 0 && i < builtOpts.length)
+        )
+      );
+      if (validIndices.length === 0) {
+        validIndices.push(0, Math.min(1, builtOpts.length - 1));
+      }
+      return {
+        id: generateId(idPrefix),
+        type: 'pgk',
+        prompt,
+        points,
+        options: builtOpts,
+        correctOptionIds: validIndices.map((i) => builtOpts[i].id),
+      };
+    }
+
+    if (type === 'bsm') {
+      const rawStatements = (q.statements || [])
+        .filter((s) => typeof s?.text === 'string' && s.text.trim().length > 0)
+        .map((s) => ({
+          id: generateId('st'),
+          text: s.text!.trim(),
+          isTrue: Boolean(s.isTrue),
+        }));
+      if (rawStatements.length === 0) {
+        rawStatements.push(
+          { id: generateId('st'), text: 'Pernyataan evaluasi pertama.', isTrue: true },
+          { id: generateId('st'), text: 'Pernyataan evaluasi kedua.', isTrue: false }
+        );
+      }
+      return {
+        id: generateId(idPrefix),
+        type: 'bsm',
+        prompt,
+        points,
+        statements: rawStatements,
+      };
+    }
+
+    if (type === 'jodoh') {
+      const rawPairs = (q.matchingPairs || [])
+        .filter(
+          (mp) =>
+            typeof mp?.leftText === 'string' &&
+            mp.leftText.trim().length > 0 &&
+            typeof mp?.rightText === 'string' &&
+            mp.rightText.trim().length > 0
+        )
+        .map((mp) => ({
+          id: generateId('mp'),
+          leftText: mp.leftText!.trim(),
+          rightText: mp.rightText!.trim(),
+        }));
+      while (rawPairs.length < 3) {
+        rawPairs.push({
+          id: generateId('mp'),
+          leftText: `Konsep ${rawPairs.length + 1}`,
+          rightText: `Penjelasan ${rawPairs.length + 1}`,
+        });
+      }
+      return {
+        id: generateId(idPrefix),
+        type: 'jodoh',
+        prompt,
+        points,
+        matchingPairs: rawPairs,
+      };
+    }
+
+    return {
+      id: generateId(idPrefix),
+      type: 'uraian',
+      prompt,
+      points,
+      keywords: (q.keywords || []).map((k) => String(k || '').trim()).filter(Boolean),
+      rubricHint: q.rubricHint?.trim() || 'Skor penuh jika jawaban lengkap dan tepat.',
+    };
   });
 }
 
@@ -333,125 +473,11 @@ function normalizeGeneratedAssessment(
           .map((question) => String(question || '').trim())
           .filter(Boolean)
           .map((question) => ({ id: generateId('ref'), question })),
-        questions: [],
+        questions: normalizeQuestionList(raw.formative?.questions, 'fq', options.allowedTypes),
       }
     : null;
 
-  const validRawSumatif = (raw.sumatifQuestions || []).filter(
-    (q) => typeof q?.prompt === 'string' && q.prompt.trim().length > 0
-  );
-  const pointList = distributePointsTo100(validRawSumatif.length);
-
-  const sumatifQuestions: SumatifQuestion[] = validRawSumatif.map((q, idx) => {
-    const requestedType = String(q.type || '').toLowerCase() as QuestionType;
-    const type: QuestionType = VALID_QUESTION_TYPES.includes(requestedType)
-      ? requestedType
-      : options.allowedTypes[idx % options.allowedTypes.length] || 'pg';
-    const points = pointList[idx] ?? 20;
-    const prompt = q.prompt!.trim();
-
-    if (type === 'pg') {
-      const texts = (q.options || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5);
-      while (texts.length < 4) texts.push(`Pilihan ${texts.length + 1}`);
-      const builtOpts = texts.map((text) => ({ id: generateId('so'), text }));
-      const rawIdx = typeof q.correctIndex === 'number' ? Math.trunc(q.correctIndex) : 0;
-      const safeIdx = rawIdx >= 0 && rawIdx < builtOpts.length ? rawIdx : 0;
-      return {
-        id: generateId('sq'),
-        type: 'pg',
-        prompt,
-        points,
-        options: builtOpts,
-        correctOptionId: builtOpts[safeIdx].id,
-      };
-    }
-
-    if (type === 'pgk') {
-      const texts = (q.options || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 5);
-      while (texts.length < 4) texts.push(`Pernyataan ${texts.length + 1}`);
-      const builtOpts = texts.map((text) => ({ id: generateId('so'), text }));
-      const validIndices = Array.from(
-        new Set(
-          (q.correctIndices || [])
-            .map((i) => Math.trunc(Number(i)))
-            .filter((i) => i >= 0 && i < builtOpts.length)
-        )
-      );
-      if (validIndices.length === 0) {
-        validIndices.push(0, Math.min(1, builtOpts.length - 1));
-      }
-      return {
-        id: generateId('sq'),
-        type: 'pgk',
-        prompt,
-        points,
-        options: builtOpts,
-        correctOptionIds: validIndices.map((i) => builtOpts[i].id),
-      };
-    }
-
-    if (type === 'bsm') {
-      const rawStatements = (q.statements || [])
-        .filter((s) => typeof s?.text === 'string' && s.text.trim().length > 0)
-        .map((s) => ({
-          id: generateId('st'),
-          text: s.text!.trim(),
-          isTrue: Boolean(s.isTrue),
-        }));
-      if (rawStatements.length === 0) {
-        rawStatements.push(
-          { id: generateId('st'), text: 'Pernyataan evaluasi pertama.', isTrue: true },
-          { id: generateId('st'), text: 'Pernyataan evaluasi kedua.', isTrue: false }
-        );
-      }
-      return {
-        id: generateId('sq'),
-        type: 'bsm',
-        prompt,
-        points,
-        statements: rawStatements,
-      };
-    }
-
-    if (type === 'jodoh') {
-      const rawPairs = (q.matchingPairs || [])
-        .filter(
-          (mp) =>
-            typeof mp?.leftText === 'string' &&
-            mp.leftText.trim().length > 0 &&
-            typeof mp?.rightText === 'string' &&
-            mp.rightText.trim().length > 0
-        )
-        .map((mp) => ({
-          id: generateId('mp'),
-          leftText: mp.leftText!.trim(),
-          rightText: mp.rightText!.trim(),
-        }));
-      while (rawPairs.length < 3) {
-        rawPairs.push({
-          id: generateId('mp'),
-          leftText: `Konsep ${rawPairs.length + 1}`,
-          rightText: `Penjelasan ${rawPairs.length + 1}`,
-        });
-      }
-      return {
-        id: generateId('sq'),
-        type: 'jodoh',
-        prompt,
-        points,
-        matchingPairs: rawPairs,
-      };
-    }
-
-    return {
-      id: generateId('sq'),
-      type: 'uraian',
-      prompt,
-      points,
-      keywords: (q.keywords || []).map((k) => String(k || '').trim()).filter(Boolean),
-      rubricHint: q.rubricHint?.trim() || 'Skor penuh jika jawaban lengkap dan tepat.',
-    };
-  });
+  const sumatifQuestions = normalizeQuestionList(raw.sumatifQuestions, 'sq', options.allowedTypes);
 
   return {
     learningObjectives: raw.learningObjectives?.trim() || '',
@@ -642,11 +668,18 @@ export function createApiApp(): express.Express {
       additionalNotes?: unknown;
     };
 
-    const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 240) : '';
-    if (!topic) {
-      res.status(400).json({ error: 'Topik atau judul materi wajib diisi sebelum membuat soal AI.' });
+    const rawTopic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 240) : '';
+    const learningObjectivesInput =
+      typeof body.learningObjectives === 'string' ? body.learningObjectives.trim().slice(0, 800) : '';
+
+    if (!rawTopic && !learningObjectivesInput) {
+      res.status(400).json({
+        error: 'Topik materi atau Tujuan Pembelajaran (TP) wajib diisi sebelum membuat soal AI.',
+      });
       return;
     }
+
+    const topic = rawTopic || learningObjectivesInput.slice(0, 100);
 
     const subjectName =
       typeof body.subjectName === 'string' && body.subjectName.trim()
@@ -656,8 +689,6 @@ export function createApiApp(): express.Express {
       typeof body.kelasTarget === 'string' && body.kelasTarget.trim()
         ? body.kelasTarget.trim().slice(0, 80)
         : 'Kelas X SMK';
-    const learningObjectivesInput =
-      typeof body.learningObjectives === 'string' ? body.learningObjectives.trim().slice(0, 800) : '';
     const initialCount = Math.max(0, Math.min(6, Math.trunc(Number(body.initialCount) || 0)));
     const includeFormatif = body.includeFormatif !== false;
     const sumatifCount = Math.max(1, Math.min(15, Math.trunc(Number(body.sumatifCount) || 5)));
@@ -677,22 +708,24 @@ export function createApiApp(): express.Express {
 
     const systemInstruction =
       'Anda adalah penyusun instrumen asesmen Pembelajaran Mendalam untuk SMK di Indonesia (SMKN 1 Sidayu Gresik). ' +
-      'Hasilkan soal yang kontekstual, akurat secara keilmuan, bebas ambigu, menggunakan Bahasa Indonesia baku yang komunikatif bagi murid SMK, ' +
-      'dan patuhi secara ketat skema JSON yang diminta.';
+      'Hasilkan soal yang kontekstual, selaras langsung dengan Tujuan Pembelajaran (TP) yang ditetapkan guru, akurat secara keilmuan, ' +
+      'bebas ambigu, menggunakan Bahasa Indonesia baku yang komunikatif bagi murid SMK, dan patuhi secara ketat skema JSON yang diminta.';
 
     const promptText = [
       `Susun paket instrumen Asesmen Pembelajaran Mendalam 3 Tahap untuk:`,
       `- Mata Pelajaran: ${subjectName}`,
       `- Kelas Target: ${kelasTarget}`,
       `- Topik Materi: ${topic}`,
-      learningObjectivesInput ? `- Tujuan Pembelajaran (TP): ${learningObjectivesInput}` : '',
+      learningObjectivesInput
+        ? `- Tujuan Pembelajaran (TP - WAJIB JADI ACUAN UTAMA SEMUA BUTIR SOAL): ${learningObjectivesInput}`
+        : '',
       `- Tingkat Kognitif / Kesulitan: ${difficulty}`,
       additionalNotes ? `- Catatan Khusus Guru: ${additionalNotes}` : '',
       '',
       `Ketentuan jumlah dan bentuk soal:`,
       `1. initialQuestions (Asesmen Awal Pilihan Ganda): tepat ${initialCount} butir. Setiap butir memiliki 4 opsi jawaban dan correctIndex (0-3). Jika initialCount = 0, kembalikan array kosong [].`,
       includeFormatif
-        ? `2. formative (Tahap 2 Formatif & Refleksi): wajib sertakan caseTitle, caseScenario (studi kasus nyata dunia kerja/praktik SMK), casePrompt (instruksi analisis murid), checklistItems (3 pernyataan penilaian diri murid), dan reflectionQuestions (2 pertanyaan refleksi metakognitif).`
+        ? `2. formative (Tahap 2 Formatif & Refleksi): wajib sertakan caseTitle, caseScenario (studi kasus nyata dunia kerja/praktik SMK), casePrompt (instruksi analisis murid), checklistItems (3 pernyataan penilaian diri murid), reflectionQuestions (2 pertanyaan refleksi metakognitif), dan questions (2-3 butir soal latihan formatif dengan variasi tipe dari daftar: ${allowedTypes.join(', ')}).`
         : `2. formative: isi ringkas sesuai topik karena guru menonaktifkan bagian formatif.`,
       `3. sumatifQuestions (Tahap 3 Sumatif): tepat ${sumatifCount} butir dengan variasi tipe hanya dari daftar ini: ${allowedTypes.join(', ')}.`,
       `Aturan tiap tipe soal sumatif:`,
@@ -732,7 +765,15 @@ export function createApiApp(): express.Express {
         response = await callModel(false);
       } catch (firstErr) {
         if (shouldRetryAsVertexExpress(firstErr, apiKey)) {
-          response = await callModel(true);
+          try {
+            response = await callModel(true);
+          } catch (vertexErr) {
+            const vMsg = vertexErr instanceof Error ? vertexErr.message.toLowerCase() : '';
+            if (vMsg.includes('api keys are not supported') || vMsg.includes('credentials_missing')) {
+              throw firstErr;
+            }
+            throw vertexErr;
+          }
         } else {
           throw firstErr;
         }
