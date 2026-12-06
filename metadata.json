@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Deep Assessment — SMKN 1 Sidayu Gresik",
+  "description": "Sistem Asesmen Pembelajaran Mendalam (Asesmen Awal, Formatif \u0026 Refleksi, dan Sumatif Terkendali) untuk SMKN 1 Sidayu Gresik.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

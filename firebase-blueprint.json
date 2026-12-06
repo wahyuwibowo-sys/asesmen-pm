@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "SchoolConfig": {
+      "title": "SchoolConfig",
+      "description": "Identitas resmi sekolah, pengaturan semester/tahun pelajaran, daftar rombel kelas, dan logo sekolah.",
+      "type": "object",
+      "properties": {
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "principalName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "principalNip": { "type": "string", "maxLength": 40 },
+        "customLogoDataUrl": { "type": "string", "maxLength": 450000 },
+        "classes": { "type": "array", "description": "Daftar rombel kelas aktif SMKN 1 Sidayu Gresik" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "schoolName",
+        "address",
+        "academicYear",
+        "semester",
+        "principalName",
+        "principalNip",
+        "classes",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registri UID administrator terverifikasi.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["uid", "email", "createdAt", "createdBy"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Profil autentikasi Google terhubung ke peran dan ID akun sekolah (PII terisolasi).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "guru", "murid"] },
+        "schoolUserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kelas": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "schoolUserId", "createdAt", "updatedAt"]
+    },
+    "SchoolUser": {
+      "title": "SchoolUser",
+      "description": "Direktori anggota sekolah tanpa PII sensitif untuk keperluan tampilan guru, kelas, dan monitoring.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "enum": ["admin", "guru", "murid"] },
+        "kelas": { "type": "string", "maxLength": 40 },
+        "subjectIds": { "type": "array" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "username", "role", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SchoolUserSecret": {
+      "title": "SchoolUserSecret",
+      "description": "Data sensitif NIP/NISN, kata sandi lokal, dan email tertaut yang hanya dapat diakses Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "identityNumber": { "type": "string", "maxLength": 60 },
+        "password": { "type": "string", "maxLength": 100 },
+        "linkedEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Daftar mata pelajaran SMK yang tersedia untuk guru dan murid.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kelompok": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "kelompok", "description", "createdByUid", "updatedAt"]
+    },
+    "AssessmentPackage": {
+      "title": "AssessmentPackage",
+      "description": "Paket asesmen pembelajaran mendalam 3 tahap (Awal, Formatif & Refleksi, Sumatif).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherAuthUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kelasTarget": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "learningObjectives": { "type": "string", "minLength": 1, "maxLength": 2500 },
+        "durationMinutes": { "type": "integer" },
+        "token": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["aktif", "draf"] },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "initialQuestions": { "type": "array" },
+        "readinessRule": { "type": "object" },
+        "formative": { "type": "object" },
+        "sumatifQuestions": { "type": "array" }
+      },
+      "required": [
+        "id",
+        "subjectId",
+        "teacherId",
+        "teacherAuthUid",
+        "kelasTarget",
+        "topic",
+        "learningObjectives",
+        "durationMinutes",
+        "token",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "syncedAt",
+        "initialQuestions",
+        "readinessRule",
+        "formative",
+        "sumatifQuestions"
+      ]
+    },
+    "StudentAttempt": {
+      "title": "StudentAttempt",
+      "description": "Rekaman pengerjaan asesmen murid untuk Tahap 1, Tahap 2, dan Tahap 3.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "packageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentAuthUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "stage1": { "type": "object" },
+        "stage2": { "type": "object" },
+        "stage3": { "type": "object" }
+      },
+      "required": ["id", "packageId", "studentId", "studentAuthUid", "updatedAt", "syncedAt"]
+    }
+  },
+  "firestore": {
+    "/school/{schoolId}": {
+      "schema": { "$ref": "#/entities/SchoolConfig" },
+      "description": "Dokumen tunggal pengaturan sekolah (schoolId = 'config')."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Registri admin sekolah."
+    },
+    "/accounts/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Pemetaan UID Firebase Auth ke peran dan identitas sekolah."
+    },
+    "/schoolUsers/{userId}": {
+      "schema": { "$ref": "#/entities/SchoolUser" },
+      "description": "Direktori nama, username, peran, kelas, dan mapel guru."
+    },
+    "/schoolUserSecrets/{userId}": {
+      "schema": { "$ref": "#/entities/SchoolUserSecret" },
+      "description": "Data sensitif NIP/NISN, sandi, dan email tertaut (khusus Admin)."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Daftar mata pelajaran SMK."
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/AssessmentPackage" },
+      "description": "Paket asesmen pembelajaran mendalam."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/StudentAttempt" },
+      "description": "Jawaban dan skor asesmen murid."
+    }
+  }
+}
