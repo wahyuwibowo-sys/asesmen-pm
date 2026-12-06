@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import {
   AlertCircle,
@@ -45,16 +45,99 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Admin Login States (Google OR Local Admin Passcode/Password)
   const [isSigningInAdmin, setIsSigningInAdmin] = useState(false);
+  const [adminStatusLoading, setAdminStatusLoading] = useState(true);
+  const [adminAuthStatus, setAdminAuthStatus] = useState<{
+    envConfigured: boolean;
+    hasClaimedPassword: boolean;
+  }>({ envConfigured: false, hasClaimedPassword: false });
+  const [adminUsername, setAdminUsername] = useState('admin');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [claimPassword, setClaimPassword] = useState('');
+  const [claimConfirm, setClaimConfirm] = useState('');
+  const [isSubmittingAdminLocal, setIsSubmittingAdminLocal] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState('');
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   const displayedError = errorMsg || externalError || '';
+  const hasLocalAdminCredential =
+    adminAuthStatus.envConfigured || adminAuthStatus.hasClaimedPassword;
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/admin-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { envConfigured?: boolean; hasClaimedPassword?: boolean } | null) => {
+        if (!active || !data) return;
+        setAdminAuthStatus({
+          envConfigured: Boolean(data.envConfigured),
+          hasClaimedPassword: Boolean(data.hasClaimedPassword),
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAdminStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const performLoginRequest = async (payload: {
+    username: string;
+    password: string;
+    roleFilter: string;
+  }) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const rawText = await res.text();
+    let data: {
+      token?: string;
+      user?: User;
+      db?: AppDatabase;
+      error?: string;
+      code?: string;
+    } = {};
+    try {
+      data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+    } catch {
+      data = {};
+    }
+
+    if (!res.ok || !data.token || !data.user || !data.db) {
+      if (data.code === 'ADMIN_NOT_CLAIMED') {
+        setLoginMode('admin');
+      }
+      setErrorMsg(
+        data.error ||
+          (res.status >= 500
+            ? `Server autentikasi mengalami gangguan (${res.status}). Silakan coba beberapa saat lagi.`
+            : res.status === 404
+              ? 'Endpoint autentikasi (/api/auth/login) tidak ditemukan pada deployment.'
+              : 'Gagal masuk. Periksa username dan kata sandi Anda.')
+      );
+      return;
+    }
+
+    onSchoolLoginSuccess({
+      token: data.token,
+      user: data.user,
+      db: data.db,
+    });
+  };
 
   const handleSchoolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    onClearExternalError?.();
     if (!username.trim() || !password) {
       setErrorMsg('Username dan kata sandi wajib diisi.');
       return;
@@ -62,51 +145,85 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     setIsSubmitting(true);
     try {
-      const res = await fetch('/api/auth/login', {
+      await performLoginRequest({
+        username: username.trim(),
+        password,
+        roleFilter,
+      });
+    } catch {
+      setErrorMsg(
+        'Tidak dapat terhubung ke server autentikasi. Periksa koneksi internet lalu coba lagi.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleAdminLocalLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    onClearExternalError?.();
+    if (!adminUsername.trim() || !adminPassword) {
+      setErrorMsg('Username dan kata sandi Admin wajib diisi.');
+      return;
+    }
+    setIsSubmittingAdminLocal(true);
+    try {
+      await performLoginRequest({
+        username: adminUsername.trim(),
+        password: adminPassword,
+        roleFilter: 'admin',
+      });
+    } catch {
+      setErrorMsg(
+        'Tidak dapat terhubung ke server autentikasi. Periksa koneksi internet lalu coba lagi.'
+      );
+    } finally {
+      setIsSubmittingAdminLocal(false);
+    }
+  };
+
+  const handleAdminClaimSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    onClearExternalError?.();
+    const clean = claimPassword.trim();
+    if (clean.length < 6) {
+      setErrorMsg('Kata sandi Admin minimal 6 karakter.');
+      return;
+    }
+    if (clean !== claimConfirm.trim()) {
+      setErrorMsg('Konfirmasi kata sandi Admin tidak cocok.');
+      return;
+    }
+
+    setIsSubmittingAdminLocal(true);
+    try {
+      const res = await fetch('/api/auth/admin-claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: username.trim(),
-          password,
-          roleFilter,
-        }),
+        body: JSON.stringify({ password: clean }),
       });
-      const rawText = await res.text();
-      let data: {
+      const data = (await res.json().catch(() => ({}))) as {
         token?: string;
         user?: User;
         db?: AppDatabase;
         error?: string;
-      } = {};
-      try {
-        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
-      } catch {
-        data = {};
-      }
-
+      };
       if (!res.ok || !data.token || !data.user || !data.db) {
-        if (res.status === 403 && username.trim().toLowerCase() === 'admin') {
-          setLoginMode('admin');
-        }
-        setErrorMsg(
-          data.error ||
-            (res.status >= 500
-              ? `Server autentikasi mengalami gangguan (${res.status}). Silakan coba beberapa saat lagi.`
-              : res.status === 404
-                ? 'Endpoint autentikasi (/api/auth/login) tidak ditemukan pada deployment.'
-                : 'Gagal masuk. Periksa username dan kata sandi Anda.')
-        );
+        setErrorMsg(data.error || 'Gagal mengaktifkan kata sandi Admin.');
         return;
       }
+      setAdminAuthStatus((prev) => ({ ...prev, hasClaimedPassword: true }));
       onSchoolLoginSuccess({
         token: data.token,
         user: data.user,
         db: data.db,
       });
     } catch {
-      setErrorMsg('Tidak dapat terhubung ke server autentikasi. Periksa koneksi internet lalu coba lagi.');
+      setErrorMsg('Tidak dapat terhubung ke server autentikasi.');
     } finally {
-      setIsSubmitting(false);
+      setIsSubmittingAdminLocal(false);
     }
   };
 
@@ -119,12 +236,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setErrorMsg('Jendela masuk Google ditutup sebelum selesai. Silakan klik kembali.');
+        setErrorMsg(
+          'Jendela masuk Google ditutup sebelum selesai. Anda dapat mencoba lagi atau masuk dengan kata sandi Admin di bawah.'
+        );
       } else if (code === 'auth/popup-blocked') {
-        setErrorMsg('Pop-up Google diblokir peramban. Izinkan pop-up untuk situs ini lalu coba lagi.');
+        setErrorMsg(
+          'Pop-up Google diblokir peramban. Izinkan pop-up atau gunakan akses Admin dengan kata sandi di bawah.'
+        );
       } else if (code === 'auth/unauthorized-domain') {
         setErrorMsg(
-          'Domain pratinjau ini belum terdaftar di Firebase Authorized Domains. Tambahkan domain aplikasi ini pada Firebase Authentication Settings.'
+          'Domain pratinjau belum terdaftar di Firebase Authorized Domains. Silakan gunakan masuk Admin dengan kata sandi di bawah.'
         );
       } else {
         setErrorMsg(
@@ -144,6 +265,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setPassword(u.password);
     setRoleFilter(u.role === 'guru' ? 'guru' : 'murid');
     setErrorMsg('');
+    onClearExternalError?.();
     setShowDemoModal(false);
   };
 
@@ -224,7 +346,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <div>
               <h2 className="text-2xl font-bold text-slate-900">Masuk ke Portal</h2>
               <p className="text-xs text-slate-600 mt-1">
-                Guru & Murid masuk dengan akun sekolah. Admin masuk dengan Email Google.
+                Pilih tab Guru & Murid atau Admin Sekolah untuk masuk ke dashboard.
               </p>
             </div>
             <button
@@ -237,7 +359,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </button>
           </div>
 
-          {/* Primary Login Mode Switcher: Guru/Murid vs Admin Email */}
+          {/* Primary Login Mode Switcher: Guru/Murid vs Admin Sekolah */}
           <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
             <button
               type="button"
@@ -267,7 +389,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Admin (Email Google)
+              Admin Sekolah
             </button>
           </div>
 
@@ -366,31 +488,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 ) : (
                   <>
                     <LogIn className="w-4 h-4" />
-                    Masuk sebagai Guru / Murid
+                    Masuk ke Portal
                   </>
                 )}
               </button>
             </form>
           ) : (
             <div className="space-y-4 pt-1">
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs text-slate-600 leading-relaxed">
-                <div className="flex items-center gap-2 font-semibold text-slate-900">
-                  <Cloud className="w-4 h-4 text-teal-600" />
-                  Autentikasi Khusus Admin Sekolah
-                </div>
-                <p>
-                  Hanya Admin sekolah terdaftar yang masuk menggunakan email Google/Belajar.id
-                  untuk mengelola pengguna, pengaturan sekolah, dan sinkronisasi Cloud Firestore.
-                </p>
-              </div>
-
-              {displayedError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-xs text-rose-700 leading-relaxed">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <p>{displayedError}</p>
-                </div>
-              )}
-
               <button
                 type="button"
                 disabled={isSigningInAdmin}
@@ -404,11 +508,170 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </>
                 ) : (
                   <>
-                    <LogIn className="w-4 h-4 text-teal-300" />
+                    <Cloud className="w-4 h-4 text-teal-300" />
                     Masuk Admin dengan Email Google
                   </>
                 )}
               </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
+                  atau akun Admin lokal
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              {adminStatusLoading ? (
+                <div className="py-4 flex items-center justify-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
+                  Memeriksa status akses Admin...
+                </div>
+              ) : hasLocalAdminCredential ? (
+                <form onSubmit={handleAdminLocalLogin} className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="admin-username"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Username Admin
+                    </label>
+                    <input
+                      id="admin-username"
+                      type="text"
+                      autoComplete="username"
+                      required
+                      value={adminUsername}
+                      onChange={(e) => setAdminUsername(e.target.value)}
+                      placeholder="admin"
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-password"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Kata Sandi Admin
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="admin-password"
+                        type={showAdminPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={adminPassword}
+                        onChange={(e) => setAdminPassword(e.target.value)}
+                        placeholder="Masukkan kata sandi Admin"
+                        className="w-full pl-3.5 pr-11 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAdminPassword((prev) => !prev)}
+                        aria-label={showAdminPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-lg"
+                      >
+                        {showAdminPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAdminLocal}
+                    className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                  >
+                    {isSubmittingAdminLocal ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Memverifikasi Admin...
+                      </>
+                    ) : (
+                      <>
+                        <LogIn className="w-4 h-4" />
+                        Masuk sebagai Admin
+                      </>
+                    )}
+                  </button>
+                </form>
+              ) : (
+                <form
+                  onSubmit={handleAdminClaimSubmit}
+                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+                >
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Atur Kata Sandi Admin Pertama Kali
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      Buat kata sandi untuk username <span className="font-mono font-semibold text-slate-900">admin</span> agar dapat masuk tanpa Email Google.
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="claim-admin-pass"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Kata Sandi Baru (min. 6 karakter)
+                    </label>
+                    <input
+                      id="claim-admin-pass"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={claimPassword}
+                      onChange={(e) => setClaimPassword(e.target.value)}
+                      placeholder="Buat kata sandi Admin"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="claim-admin-confirm"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Ulangi Kata Sandi
+                    </label>
+                    <input
+                      id="claim-admin-confirm"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={claimConfirm}
+                      onChange={(e) => setClaimConfirm(e.target.value)}
+                      placeholder="Ketik ulang kata sandi"
+                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingAdminLocal}
+                    className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 min-h-[42px]"
+                  >
+                    {isSubmittingAdminLocal ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Menyimpan Kata Sandi...
+                      </>
+                    ) : (
+                      <>
+                        <KeyRound className="w-4 h-4" />
+                        Aktifkan & Masuk Admin
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {displayedError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-xs text-rose-700 leading-relaxed">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <p>{displayedError}</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -438,7 +701,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     Akun Siap Uji Coba (Guru & Murid)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Klik Gunakan untuk mengisi form masuk. Akun Admin masuk melalui tab Admin (Email Google).
+                    Klik Gunakan untuk mengisi form masuk. Akun Admin tersedia pada tab Admin Sekolah.
                   </p>
                 </div>
               </div>

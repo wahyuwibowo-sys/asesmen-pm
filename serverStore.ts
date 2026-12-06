@@ -52,12 +52,7 @@ function getFirebaseApiKey(): string {
   return '';
 }
 
-function deriveFallbackSessionSecret(): string {
-  const seed = `${process.env.GEMINI_API_KEY || ''}:${getFirebaseApiKey()}:smkn1-sidayu-session-v1`;
-  return crypto.createHash('sha256').update(seed).digest('hex');
-}
-
-const SESSION_SECRET = process.env.SESSION_SECRET || deriveFallbackSessionSecret();
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'wahyu.wibowo@smkn1sidayu.sch.id';
 export const BOOTSTRAPPED_ADMIN_EMAILS = [
@@ -264,11 +259,70 @@ export async function verifyFirebaseAdminIdToken(
   }
 }
 
+function getEnvAdminPasscode(): string {
+  const raw = process.env.ADMIN_PASSCODE;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function verifySecretConstantTime(input: string, expected: string): boolean {
+  const h1 = crypto.createHash('sha256').update(input, 'utf8').digest();
+  const h2 = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+export function getAdminAuthStatus(): { envConfigured: boolean; hasClaimedPassword: boolean } {
+  const envConfigured = Boolean(getEnvAdminPasscode());
+  const adminUser = store.users.find((u) => u.role === 'admin');
+  const hasClaimedPassword = Boolean(adminUser && store.passwordHashes[adminUser.id]);
+  return { envConfigured, hasClaimedPassword };
+}
+
+export function claimAdminPassword(newPassword: string): {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  user?: User;
+} {
+  const envPass = getEnvAdminPasscode();
+  if (envPass) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Kata sandi Admin sudah dikonfigurasi melalui pengaturan Secrets server (ADMIN_PASSCODE).',
+    };
+  }
+
+  const adminUser = store.users.find((u) => u.role === 'admin');
+  if (!adminUser) {
+    return { ok: false, status: 404, error: 'Akun Admin sekolah tidak ditemukan.' };
+  }
+  if (store.passwordHashes[adminUser.id]) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Kata sandi Admin sudah pernah diaktifkan. Silakan masuk menggunakan kata sandi tersebut.',
+    };
+  }
+
+  const cleanPass = newPassword.trim();
+  if (cleanPass.length < 6 || cleanPass.length > 100) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Kata sandi Admin harus terdiri dari 6 sampai 100 karakter.',
+    };
+  }
+
+  store.passwordHashes[adminUser.id] = hashPassword(cleanPass);
+  persistStore();
+  return { ok: true, user: sanitizeUserPublic(adminUser) };
+}
+
 export function authenticateSchoolUser(
   usernameInput: string,
   passwordInput: string,
   roleFilter?: string
-): { error?: string; status?: number; user?: User } {
+): { error?: string; status?: number; code?: string; user?: User } {
   const cleanUsername = usernameInput.trim().toLowerCase();
   const matched = store.users.find((u) => u.username.toLowerCase() === cleanUsername);
 
@@ -280,10 +334,39 @@ export function authenticateSchoolUser(
   }
 
   if (matched.role === 'admin') {
-    return {
-      status: 403,
-      error: 'Akun Admin wajib masuk menggunakan Email Google pada tab Admin Sekolah.',
-    };
+    if (roleFilter && roleFilter !== 'semua' && roleFilter !== 'admin') {
+      return {
+        status: 403,
+        error: `Akun "${matched.username}" terdaftar sebagai Admin Sekolah.`,
+      };
+    }
+
+    const envPass = getEnvAdminPasscode();
+    if (envPass) {
+      if (!verifySecretConstantTime(passwordInput, envPass)) {
+        return {
+          status: 401,
+          error: 'Kata sandi Admin tidak sesuai.',
+        };
+      }
+      return { user: sanitizeUserPublic(matched) };
+    }
+
+    const storedAdminHash = store.passwordHashes[matched.id];
+    if (!storedAdminHash) {
+      return {
+        status: 409,
+        code: 'ADMIN_NOT_CLAIMED',
+        error: 'Kata sandi Admin belum diatur. Aktifkan kata sandi Admin atau masuk dengan Email Google Admin.',
+      };
+    }
+    if (!verifyPassword(passwordInput, storedAdminHash)) {
+      return {
+        status: 401,
+        error: 'Kata sandi Admin tidak sesuai. Periksa kembali kata sandi Anda.',
+      };
+    }
+    return { user: sanitizeUserPublic(matched) };
   }
 
   if (roleFilter && roleFilter !== 'semua' && matched.role !== roleFilter) {
@@ -309,7 +392,7 @@ export function getScopedDatabaseForUser(session: SessionPayload): AppDatabase |
   const user = store.users.find((u) => u.id === session.userId);
   if (!user) return null;
 
-  if (user.role === 'guru') {
+  if (user.role === 'admin' || user.role === 'guru') {
     return {
       version: store.version,
       school: store.school,
@@ -504,6 +587,150 @@ export function saveAttemptInStore(
   }
 
   return { ok: false, status: 403, error: 'Peran tidak diizinkan.' };
+}
+
+export function saveUsersByAdmin(nextUsersInput: User[]): User[] {
+  const nextHashes: Record<string, string> = {};
+  const validUsers = nextUsersInput.filter(
+    (u) => u && typeof u.id === 'string' && typeof u.username === 'string' && typeof u.name === 'string'
+  );
+  const nextUsers: User[] = validUsers.map((u) => {
+    const existingHash = store.passwordHashes[u.id];
+    if (typeof u.password === 'string' && u.password.trim()) {
+      nextHashes[u.id] = hashPassword(u.password.trim().slice(0, 100));
+    } else if (existingHash) {
+      nextHashes[u.id] = existingHash;
+    } else if (u.role !== 'admin') {
+      const seedMatch = INITIAL_DATABASE.users.find((su) => su.id === u.id);
+      if (seedMatch?.password) {
+        nextHashes[u.id] = hashPassword(seedMatch.password);
+      }
+    }
+    return sanitizeUserPublic(u);
+  });
+
+  if (!nextUsers.some((u) => u.role === 'admin')) {
+    const prevAdmin = store.users.find((u) => u.role === 'admin');
+    if (prevAdmin) {
+      nextUsers.unshift(sanitizeUserPublic(prevAdmin));
+      if (store.passwordHashes[prevAdmin.id]) {
+        nextHashes[prevAdmin.id] = store.passwordHashes[prevAdmin.id];
+      }
+    }
+  }
+
+  store.users = nextUsers;
+  store.passwordHashes = nextHashes;
+  persistStore();
+  return store.users.map(sanitizeUserPublic);
+}
+
+export function saveSubjectsByAdmin(nextSubjects: Subject[]): Subject[] {
+  const validSubjects = nextSubjects.filter(
+    (s) => s && typeof s.id === 'string' && typeof s.name === 'string' && typeof s.code === 'string'
+  );
+  store.subjects = validSubjects;
+  store.dirty.subjectIds = Array.from(
+    new Set([...store.dirty.subjectIds, ...validSubjects.map((s) => s.id)])
+  );
+  persistStore();
+  return store.subjects;
+}
+
+export function saveSchoolConfigByAdmin(
+  school: SchoolSettings,
+  classes?: string[]
+): { school: SchoolSettings; classes: string[] } {
+  store.school = {
+    schoolName: String(school.schoolName || store.school.schoolName).slice(0, 120),
+    address: String(school.address ?? store.school.address).slice(0, 300),
+    academicYear: String(school.academicYear || store.school.academicYear).slice(0, 30),
+    semester: school.semester === 'Ganjil' ? 'Ganjil' : 'Genap',
+    principalName: String(school.principalName || store.school.principalName).slice(0, 120),
+    principalNip: String(school.principalNip ?? store.school.principalNip).slice(0, 40),
+    customLogoDataUrl:
+      typeof school.customLogoDataUrl === 'string' && school.customLogoDataUrl.length <= 450000
+        ? school.customLogoDataUrl
+        : null,
+  };
+  if (Array.isArray(classes) && classes.length > 0) {
+    store.classes = classes.map((c) => String(c).trim().slice(0, 60)).filter(Boolean).slice(0, 100);
+    store.dirty.classes = true;
+  }
+  persistStore();
+  return { school: store.school, classes: store.classes };
+}
+
+export function importDatabaseByAdmin(nextDb: AppDatabase): AppDatabase {
+  const adminHashes: Record<string, string> = {};
+  for (const u of store.users) {
+    if (u.role === 'admin' && store.passwordHashes[u.id]) {
+      adminHashes[u.id] = store.passwordHashes[u.id];
+    }
+  }
+  const nextHashes: Record<string, string> = { ...adminHashes };
+  const sanitizedUsers = (nextDb.users || []).map((u) => {
+    if (u.password && u.password.trim()) {
+      nextHashes[u.id] = hashPassword(u.password.trim());
+    } else if (store.passwordHashes[u.id]) {
+      nextHashes[u.id] = store.passwordHashes[u.id];
+    }
+    return sanitizeUserPublic(u);
+  });
+
+  store = {
+    ...store,
+    version: nextDb.version || store.version,
+    school: nextDb.school || store.school,
+    classes: nextDb.classes && nextDb.classes.length > 0 ? nextDb.classes : store.classes,
+    users: sanitizedUsers,
+    passwordHashes: nextHashes,
+    subjects: nextDb.subjects || [],
+    packages: nextDb.packages || [],
+    attempts: nextDb.attempts || [],
+    dirty: {
+      classes: true,
+      subjectIds: (nextDb.subjects || []).map((s) => s.id),
+      packageIds: (nextDb.packages || []).map((p) => p.id),
+      deletedPackageIds: [],
+      attemptIds: (nextDb.attempts || []).map((a) => a.id),
+    },
+  };
+  persistStore();
+  return {
+    version: store.version,
+    school: store.school,
+    classes: store.classes,
+    users: store.users.map(sanitizeUserPublic),
+    subjects: store.subjects,
+    packages: store.packages,
+    attempts: store.attempts,
+  };
+}
+
+export function resetDatabaseByAdmin(): AppDatabase {
+  const preservedAdminHashes: Record<string, string> = {};
+  for (const u of store.users) {
+    if (u.role === 'admin' && store.passwordHashes[u.id]) {
+      preservedAdminHashes[u.id] = store.passwordHashes[u.id];
+    }
+  }
+  const fresh = createInitialStore();
+  store = {
+    ...fresh,
+    passwordHashes: { ...fresh.passwordHashes, ...preservedAdminHashes },
+    adminEmails: [...store.adminEmails],
+  };
+  persistStore();
+  return {
+    version: store.version,
+    school: store.school,
+    classes: store.classes,
+    users: store.users.map(sanitizeUserPublic),
+    subjects: store.subjects,
+    packages: store.packages,
+    attempts: store.attempts,
+  };
 }
 
 export function pullDirtyChangesAndPushAdminSnapshot(adminDb: AppDatabase): {

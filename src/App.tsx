@@ -204,9 +204,10 @@ export function App() {
       .then(({ account, isAdmin }) => {
         if (!active) return;
         if (!isAdmin || !account) {
-          // Enforce: ONLY Admin can log in with Email Google
+          // Enforce: ONLY registered Admin can log in with Email Google
+          const rejectedEmail = firebaseUser.email ? ` (${firebaseUser.email})` : '';
           setAuthExternalError(
-            'Email Google ini bukan akun Admin sekolah. Guru dan Murid silakan masuk menggunakan Username dan Kata Sandi.'
+            `Email Google${rejectedEmail} belum terdaftar sebagai Admin sekolah. Gunakan email Admin yang terdaftar atau masuk menggunakan Username & Kata Sandi Admin pada tab Admin Sekolah.`
           );
           setProfileLoading(false);
           void signOut(auth).catch(() => {});
@@ -363,6 +364,10 @@ export function App() {
     }
 
     if (schoolSession) {
+      if (schoolSession.user.role === 'admin' && previewPersonaId) {
+        const found = db.users.find((u) => u.id === previewPersonaId);
+        if (found) return found;
+      }
       return db.users.find((u) => u.id === schoolSession.user.id) || schoolSession.user;
     }
 
@@ -370,8 +375,10 @@ export function App() {
   };
 
   const currentUser = resolveCurrentUser();
+  const isServerAdmin = !isFbAdmin && schoolSession?.user.role === 'admin';
+  const hasAnyAdminRole = isFbAdmin || isServerAdmin;
 
-  // ==================== MUTATORS (ADMIN FIRESTORE OR GURU/MURID API) ====================
+  // ==================== MUTATORS (ADMIN FIRESTORE OR SERVER SESSION API) ====================
   const updateUsers = (users: User[]) => {
     const prevUsers = db.users;
     setDb((prev) => ({ ...prev, users }));
@@ -379,6 +386,24 @@ export function App() {
       void syncUsersToFirestore(users, prevUsers, firebaseUser.uid).catch((err) => {
         notify('error', 'Gagal menyinkronkan pengguna', err instanceof Error ? err.message : '');
       });
+    } else if (isServerAdmin && schoolSession) {
+      void fetch('/api/admin/users', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${schoolSession.token}`,
+        },
+        body: JSON.stringify({ users }),
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            const errData = (await res.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errData.error || 'Gagal menyimpan daftar pengguna.');
+          }
+        })
+        .catch((err) => {
+          notify('error', 'Gagal menyimpan pengguna', err instanceof Error ? err.message : '');
+        });
     }
   };
 
@@ -391,6 +416,25 @@ export function App() {
         .catch((err) => {
           notify('error', 'Gagal menyinkronkan mata pelajaran', err instanceof Error ? err.message : '');
         });
+    } else if (isServerAdmin && schoolSession) {
+      pendingSubjectSyncRef.current = pendingSubjectSyncRef.current
+        .then(async () => {
+          const res = await fetch('/api/admin/subjects', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${schoolSession.token}`,
+            },
+            body: JSON.stringify({ subjects }),
+          });
+          if (!res.ok) {
+            const errData = (await res.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errData.error || 'Gagal menyimpan mata pelajaran.');
+          }
+        })
+        .catch((err) => {
+          notify('error', 'Gagal menyimpan mata pelajaran', err instanceof Error ? err.message : '');
+        });
     }
   };
 
@@ -398,6 +442,17 @@ export function App() {
     setDb((prev) => ({ ...prev, classes }));
     if (isFbAdmin && firebaseUser) {
       void syncSchoolConfigToFirestore(db.school, classes, firebaseUser.uid).catch((err) => {
+        notify('error', 'Gagal menyimpan daftar kelas', err instanceof Error ? err.message : '');
+      });
+    } else if (isServerAdmin && schoolSession) {
+      void fetch('/api/admin/school', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${schoolSession.token}`,
+        },
+        body: JSON.stringify({ school: db.school, classes }),
+      }).catch((err) => {
         notify('error', 'Gagal menyimpan daftar kelas', err instanceof Error ? err.message : '');
       });
     }
@@ -411,6 +466,20 @@ export function App() {
         db.classes && db.classes.length > 0 ? db.classes : DEFAULT_SCHOOL_CLASSES,
         firebaseUser.uid
       ).catch((err) => {
+        notify('error', 'Gagal menyimpan profil sekolah', err instanceof Error ? err.message : '');
+      });
+    } else if (isServerAdmin && schoolSession) {
+      void fetch('/api/admin/school', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${schoolSession.token}`,
+        },
+        body: JSON.stringify({
+          school,
+          classes: db.classes && db.classes.length > 0 ? db.classes : DEFAULT_SCHOOL_CLASSES,
+        }),
+      }).catch((err) => {
         notify('error', 'Gagal menyimpan profil sekolah', err instanceof Error ? err.message : '');
       });
     }
@@ -637,6 +706,20 @@ export function App() {
         .catch((err) => {
           notify('error', 'Gagal mereset Firestore', err instanceof Error ? err.message : '');
         });
+    } else if (isServerAdmin && schoolSession) {
+      void fetch('/api/admin/reset', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${schoolSession.token}` },
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('Gagal mereset data server.');
+          const data = (await res.json()) as { db?: AppDatabase };
+          if (data.db) setDb(data.db);
+          notify('info', 'Data bawaan dipulihkan', 'Seluruh data sekolah dikembalikan ke kondisi awal.');
+        })
+        .catch((err) => {
+          notify('error', 'Gagal mereset data', err instanceof Error ? err.message : '');
+        });
     }
   };
 
@@ -646,11 +729,22 @@ export function App() {
       void writeFullDatabaseToFirestore(nextDb, firebaseUser.uid).catch((err) => {
         notify('error', 'Gagal mengimpor ke Firestore', err instanceof Error ? err.message : '');
       });
+    } else if (isServerAdmin && schoolSession) {
+      void fetch('/api/admin/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${schoolSession.token}`,
+        },
+        body: JSON.stringify({ db: nextDb }),
+      }).catch((err) => {
+        notify('error', 'Gagal mengimpor data ke server', err instanceof Error ? err.message : '');
+      });
     }
   };
 
-  // Admin Persona Switcher (only shown to verified Firebase Admin for quick role preview)
-  const adminRoleSwitcher = isFbAdmin ? (
+  // Admin Persona Switcher (shown to Firebase Admin or Server Admin for quick role preview)
+  const adminRoleSwitcher = hasAnyAdminRole ? (
     <div className="flex items-center gap-2">
       <label htmlFor="admin-persona-select" className="text-xs font-medium text-slate-500 whitespace-nowrap">
         Mode Peran:

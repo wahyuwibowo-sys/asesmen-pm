@@ -15,13 +15,20 @@ for (const envFile of ['.env.local', '.env']) {
 import {
   addClassInStore,
   authenticateSchoolUser,
+  claimAdminPassword,
   createSessionToken,
   deletePackageInStore,
+  getAdminAuthStatus,
   getScopedDatabaseForUser,
+  importDatabaseByAdmin,
   pullDirtyChangesAndPushAdminSnapshot,
+  resetDatabaseByAdmin,
   saveAttemptInStore,
   savePackageInStore,
+  saveSchoolConfigByAdmin,
   saveSubjectInStore,
+  saveSubjectsByAdmin,
+  saveUsersByAdmin,
   type SessionPayload,
   verifyFirebaseAdminIdToken,
   verifySessionToken,
@@ -59,6 +66,16 @@ function requireSchoolSession(req: Request, res: Response): SessionPayload | nul
   const session = verifySessionToken(token);
   if (!session) {
     res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
+    return null;
+  }
+  return session;
+}
+
+function requireAdminSession(req: Request, res: Response): SessionPayload | null {
+  const session = requireSchoolSession(req, res);
+  if (!session) return null;
+  if (session.role !== 'admin') {
+    res.status(403).json({ error: 'Akses khusus Admin Sekolah diperlukan.' });
     return null;
   }
   return session;
@@ -495,7 +512,36 @@ export function createApiApp(): express.Express {
     res.json({ ok: true });
   });
 
-  // ==================== AUTH: GURU & MURID (USERNAME + PASSWORD) ====================
+  // ==================== AUTH: SCHOOL ACCOUNTS & ADMIN ====================
+  app.get('/api/auth/admin-status', (_req, res) => {
+    res.json(getAdminAuthStatus());
+  });
+
+  app.post('/api/auth/admin-claim', (req, res) => {
+    const body = (req.body || {}) as { password?: unknown };
+    if (typeof body.password !== 'string') {
+      res.status(400).json({ error: 'Kata sandi Admin wajib berupa teks.' });
+      return;
+    }
+    const claimed = claimAdminPassword(body.password);
+    if (!claimed.ok || !claimed.user) {
+      res.status(claimed.status || 400).json({ error: claimed.error || 'Gagal mengaktifkan kata sandi Admin.' });
+      return;
+    }
+    const token = createSessionToken(claimed.user);
+    const scopedDb = getScopedDatabaseForUser({
+      userId: claimed.user.id,
+      username: claimed.user.username,
+      role: claimed.user.role,
+      exp: Date.now() + 60_000,
+    });
+    res.json({
+      token,
+      user: claimed.user,
+      db: scopedDb,
+    });
+  });
+
   app.post('/api/auth/login', (req, res) => {
     const body = (req.body || {}) as {
       username?: unknown;
@@ -514,7 +560,10 @@ export function createApiApp(): express.Express {
     );
 
     if (result.error || !result.user) {
-      res.status(result.status || 401).json({ error: result.error || 'Gagal masuk.' });
+      res.status(result.status || 401).json({
+        error: result.error || 'Gagal masuk.',
+        ...(result.code ? { code: result.code } : {}),
+      });
       return;
     }
 
@@ -622,6 +671,63 @@ export function createApiApp(): express.Express {
       return;
     }
     res.json({ attempt: saved.attempt });
+  });
+
+  // ==================== ADMIN SERVER MUTATION ROUTES ====================
+  app.put('/api/admin/users', (req, res) => {
+    const session = requireAdminSession(req, res);
+    if (!session) return;
+    const users = req.body?.users;
+    if (!Array.isArray(users)) {
+      res.status(400).json({ error: 'Daftar pengguna tidak valid.' });
+      return;
+    }
+    const savedUsers = saveUsersByAdmin(users);
+    res.json({ users: savedUsers });
+  });
+
+  app.put('/api/admin/subjects', (req, res) => {
+    const session = requireAdminSession(req, res);
+    if (!session) return;
+    const subjects = req.body?.subjects;
+    if (!Array.isArray(subjects)) {
+      res.status(400).json({ error: 'Daftar mata pelajaran tidak valid.' });
+      return;
+    }
+    const savedSubjects = saveSubjectsByAdmin(subjects);
+    res.json({ subjects: savedSubjects });
+  });
+
+  app.put('/api/admin/school', (req, res) => {
+    const session = requireAdminSession(req, res);
+    if (!session) return;
+    const school = req.body?.school;
+    const classes = req.body?.classes;
+    if (!school || typeof school.schoolName !== 'string') {
+      res.status(400).json({ error: 'Data sekolah tidak valid.' });
+      return;
+    }
+    const saved = saveSchoolConfigByAdmin(school, Array.isArray(classes) ? classes : undefined);
+    res.json(saved);
+  });
+
+  app.post('/api/admin/import', (req, res) => {
+    const session = requireAdminSession(req, res);
+    if (!session) return;
+    const dbPayload = req.body?.db as AppDatabase | undefined;
+    if (!dbPayload || !Array.isArray(dbPayload.users) || !Array.isArray(dbPayload.subjects)) {
+      res.status(400).json({ error: 'Snapshot database sekolah tidak valid.' });
+      return;
+    }
+    const db = importDatabaseByAdmin(dbPayload);
+    res.json({ db });
+  });
+
+  app.post('/api/admin/reset', (req, res) => {
+    const session = requireAdminSession(req, res);
+    if (!session) return;
+    const db = resetDatabaseByAdmin();
+    res.json({ db });
   });
 
   // ==================== ADMIN FIREBASE <-> SERVER SYNC ====================

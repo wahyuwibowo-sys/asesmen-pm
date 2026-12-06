@@ -175,7 +175,7 @@ export const INITIAL_DATABASE: AppDatabase = {
       id: 'usr-admin',
       name: 'Operator Akademik SMKN 1 Sidayu',
       username: 'admin',
-      password: 'admin123',
+      password: '',
       role: 'admin',
       identityNumber: 'ADM-001',
       createdAt: '2026-01-10T07:00:00.000Z',
