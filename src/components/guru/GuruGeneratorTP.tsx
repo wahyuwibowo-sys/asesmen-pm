@@ -443,7 +443,7 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
       onNotify('success', 'Soal berhasil digenerate dari TP', 'Silakan tinjau pratinjau lalu terapkan ke paket asesmen.');
     } catch (err: unknown) {
       let message = err instanceof Error ? err.message : 'Terjadi kesalahan saat generate soal.';
-      if (message.includes('"code":503') || message.includes('UNAVAILABLE')) {
+      if (message.includes('"code":503') || message.includes('"status":"UNAVAILABLE"')) {
         message =
           'Layanan AI sedang mengalami lonjakan permintaan sementara (503). Tunggu beberapa detik lalu klik tombol Coba Lagi.';
       }

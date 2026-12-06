@@ -1,8 +1,17 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+
+dotenv.config({ override: false });
+for (const envFile of ['.env.local', '.env']) {
+  const fullPath = path.resolve(process.cwd(), envFile);
+  if (fs.existsSync(fullPath)) {
+    dotenv.config({ path: fullPath, override: false });
+  }
+}
 import {
   addClassInStore,
   authenticateSchoolUser,
@@ -49,12 +58,43 @@ interface GenerateAssessmentBody {
   sumatifCounts?: StageQuestionCounts;
 }
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error(
-      'GEMINI_API_KEY belum dikonfigurasi pada panel Secrets/Environment server.'
+function resolveGeminiApiKey(): string | null {
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.API_KEY,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const cleaned = raw.trim().replace(/^["']|["']$/g, '');
+    if (
+      cleaned &&
+      cleaned !== 'MY_GEMINI_API_KEY' &&
+      cleaned !== 'YOUR_API_KEY' &&
+      !cleaned.startsWith('MY_')
+    ) {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
+class MissingApiKeyError extends Error {
+  status = 500;
+  code = 'MISSING_GEMINI_API_KEY';
+  constructor() {
+    super(
+      'GEMINI_API_KEY belum terpasang atau masih bernilai placeholder pada server. Silakan periksa dan pilih kunci API pada panel Settings > Secrets (atau Environment Variables pada layanan hosting server).'
     );
+    this.name = 'MissingApiKeyError';
+  }
+}
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) {
+    throw new MissingApiKeyError();
   }
   return new GoogleGenAI({
     apiKey,
@@ -141,6 +181,15 @@ interface ParsedApiError {
 }
 
 function parseGeminiError(err: unknown): ParsedApiError {
+  if (err instanceof MissingApiKeyError) {
+    return {
+      statusCode: 500,
+      statusText: 'MISSING_GEMINI_API_KEY',
+      message: err.message,
+      retryable: false,
+    };
+  }
+
   let statusCode = 500;
   let statusText = 'INTERNAL';
   let rawMessage =
@@ -168,26 +217,42 @@ function parseGeminiError(err: unknown): ParsedApiError {
   }
 
   const lower = rawMessage.toLowerCase();
+  const isAuthOrPermission =
+    statusCode === 400 ||
+    statusCode === 401 ||
+    statusCode === 403 ||
+    statusCode === 404 ||
+    statusText === 'PERMISSION_DENIED' ||
+    statusText === 'UNAUTHENTICATED' ||
+    statusText === 'INVALID_ARGUMENT' ||
+    statusText === 'NOT_FOUND' ||
+    lower.includes('api key not valid') ||
+    lower.includes('api_key_invalid');
+
   const is503 =
-    statusCode === 503 ||
-    statusText === 'UNAVAILABLE' ||
-    lower.includes('high demand') ||
-    lower.includes('unavailable') ||
-    lower.includes('overloaded');
+    !isAuthOrPermission &&
+    (statusCode === 503 ||
+      statusText === 'UNAVAILABLE' ||
+      lower.includes('high demand') ||
+      lower.includes('service unavailable') ||
+      lower.includes('overloaded'));
+
   const is429 =
-    statusCode === 429 ||
-    statusText === 'RESOURCE_EXHAUSTED' ||
-    lower.includes('rate limit') ||
-    lower.includes('quota');
+    !isAuthOrPermission &&
+    (statusCode === 429 ||
+      statusText === 'RESOURCE_EXHAUSTED' ||
+      lower.includes('rate limit'));
+
   const isTransient =
-    is503 ||
-    is429 ||
-    statusCode === 500 ||
-    statusCode === 502 ||
-    statusCode === 504 ||
-    lower.includes('econnreset') ||
-    lower.includes('etimedout') ||
-    lower.includes('fetch failed');
+    !isAuthOrPermission &&
+    (is503 ||
+      is429 ||
+      statusCode === 500 ||
+      statusCode === 502 ||
+      statusCode === 504 ||
+      lower.includes('econnreset') ||
+      lower.includes('etimedout') ||
+      lower.includes('fetch failed'));
 
   if (is503) statusCode = 503;
   else if (is429) statusCode = 429;
@@ -744,6 +809,31 @@ ${topUpLines.join('\n')}`;
       const parsed = parseGeminiError(err);
       console.error('Error /api/generate-assessment:', err);
 
+      if (parsed.statusCode === 403 || parsed.statusText === 'PERMISSION_DENIED') {
+        res.status(403).json({
+          error:
+            'Akses Gemini API ditolak (403 PERMISSION_DENIED). Periksa kunci GEMINI_API_KEY Anda pada panel Settings > Secrets dan pastikan proyek memiliki kuota/penagihan aktif.',
+          code: 403,
+          status: 'PERMISSION_DENIED',
+          retryable: false,
+        });
+        return;
+      }
+
+      if (
+        parsed.statusCode === 400 &&
+        (parsed.message.toLowerCase().includes('api key') || parsed.message.toLowerCase().includes('api_key_invalid'))
+      ) {
+        res.status(400).json({
+          error:
+            'Kunci GEMINI_API_KEY tidak valid (400). Silakan periksa kembali nilai GEMINI_API_KEY pada panel Settings > Secrets.',
+          code: 400,
+          status: 'API_KEY_INVALID',
+          retryable: false,
+        });
+        return;
+      }
+
       if (parsed.statusCode === 503) {
         res.status(503).json({
           error:
@@ -768,7 +858,7 @@ ${topUpLines.join('\n')}`;
 
       res.status(parsed.statusCode >= 400 && parsed.statusCode < 600 ? parsed.statusCode : 500).json({
         error: parsed.message,
-        code: parsed.statusCode,
+        code: parsed.statusText === 'MISSING_GEMINI_API_KEY' ? 'MISSING_GEMINI_API_KEY' : parsed.statusCode,
         retryable: parsed.retryable,
       });
     }
