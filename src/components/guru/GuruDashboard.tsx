@@ -558,7 +558,7 @@ export const GuruDashboard: React.FC<GuruDashboardProps> = ({
             <div>
               <p className="text-slate-500">Instrumen Soal</p>
               <p className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
-                {pkg.initialQuestions.length} Awal · {pkg.sumatifQuestions.length} Sumatif
+                {pkg.initialQuestions.length} Awal · {(pkg.formative?.questions || []).length} Formatif · {pkg.sumatifQuestions.length} Sumatif
               </p>
             </div>
             <div>

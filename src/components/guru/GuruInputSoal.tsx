@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   FilePlus2,
   FileText,
@@ -11,6 +13,7 @@ import {
   Plus,
   PlusCircle,
   RefreshCw,
+  RotateCcw,
   Scale,
   Trash2,
   Wand2,
@@ -340,16 +343,18 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
     preselectedPkg?.status || 'aktif'
   );
 
-  // Composer State (Left Panel)
+  const [identityExpanded, setIdentityExpanded] = useState<boolean>(!preselectedPkg);
+
+  // Composer State (Left Panel) — selalu mulai aktif dari 1. Asesmen Awal
   const [inputMode, setInputMode] = useState<'form' | 'bulk' | 'ai'>(initialInputMode);
-  const [composerStage, setComposerStage] = useState<'awal' | 'formatif' | 'sumatif'>('sumatif');
+  const [composerStage, setComposerStage] = useState<'awal' | 'formatif' | 'sumatif'>('awal');
   const [formatifSubMode, setFormatifSubMode] = useState<'soal' | 'kasus'>('soal');
 
   // Asesmen Awal, Formatif & Sumatif single-question builder state
   const [awalScoringMode, setAwalScoringMode] = useState<'kunci' | 'skala'>('kunci');
   const [questionType, setQuestionType] = useState<QuestionType>('pg');
   const [promptText, setPromptText] = useState('');
-  const [pointsValue, setPointsValue] = useState<number>(20);
+  const [pointsValue, setPointsValue] = useState<number>(10);
   const [optionsRows, setOptionsRows] = useState<DraftOptionRow[]>(makeDefaultOptions);
   const [statementsRows, setStatementsRows] = useState<SumatifStatement[]>(makeDefaultStatements);
   const [pairsRows, setPairsRows] = useState<MatchingPair[]>(makeDefaultPairs);
@@ -364,8 +369,8 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
   const [newReflectionText, setNewReflectionText] = useState('');
 
   // Bulk text importer state
-  const [bulkStage, setBulkStage] = useState<'awal' | 'formatif' | 'sumatif'>('sumatif');
-  const [bulkPoints, setBulkPoints] = useState<number>(20);
+  const [bulkStage, setBulkStage] = useState<'awal' | 'formatif' | 'sumatif'>('awal');
+  const [bulkPoints, setBulkPoints] = useState<number>(10);
   const [bulkText, setBulkText] = useState('');
 
   // AI Generator state
@@ -394,7 +399,7 @@ export const GuruInputSoal: React.FC<GuruInputSoalProps> = ({
     structuredClone(EMPTY_FORMATIVE)
   );
   const [draftSumatif, setDraftSumatif] = useState<SumatifQuestion[]>([]);
-  const [previewTab, setPreviewTab] = useState<'awal' | 'formatif' | 'sumatif'>('sumatif');
+  const [previewTab, setPreviewTab] = useState<'awal' | 'formatif' | 'sumatif'>('awal');
 
   const resolvedKelasTarget = (
     classInputMode === 'manual' ? manualKelasTarget : kelasTarget
@@ -777,11 +782,13 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
         setDraftFormative(genFormative ? genFormative : structuredClone(EMPTY_FORMATIVE));
       }
 
-      setPreviewTab(genSumatif.length > 0 ? 'sumatif' : genInitial.length > 0 ? 'awal' : 'formatif');
+      setPreviewTab(
+        genInitial.length > 0 ? 'awal' : genFormative ? 'formatif' : 'sumatif'
+      );
       onNotify(
         'success',
         'Draf soal AI berhasil dibuat',
-        `${genInitial.length} soal awal dan ${genSumatif.length} soal sumatif siap ditinjau.`
+        `${genInitial.length} soal awal, ${genFormative?.questions?.length || 0} latihan formatif, dan ${genSumatif.length} soal sumatif siap ditinjau.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menghubungi server generator AI.';
@@ -961,253 +968,297 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
     onOpenEditor(updated.id);
   };
 
+  const handleClearDraftBundle = () => {
+    setDraftInitial([]);
+    setDraftFormative(structuredClone(EMPTY_FORMATIVE));
+    setDraftSumatif([]);
+    setPreviewTab('awal');
+    onNotify('info', 'Daftar draft dikosongkan');
+  };
+
+  const switchStage = (stage: 'awal' | 'formatif' | 'sumatif') => {
+    setComposerStage(stage);
+    setPreviewTab(stage);
+    setPointsValue(stage === 'awal' ? 10 : 20);
+    setFormError('');
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Left Column: Package Identity & Question Composer */}
       <div className="lg:col-span-6 space-y-5">
-        {/* Identitas Paket Target */}
+        {/* Langkah 1: Identitas Paket Target */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
-          <div className="flex items-start gap-3">
-            <div className="p-2.5 rounded-xl bg-[#0f2942] text-teal-300 shrink-0">
-              <FilePlus2 className="w-5 h-5" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="p-2.5 rounded-xl bg-[#0f2942] text-teal-300 shrink-0">
+                <FilePlus2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900">
+                  1. Identitas Paket & Tujuan
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {targetMode === 'new'
+                    ? `${getSubjectName()} · ${resolvedKelasTarget || 'Kelas belum dipilih'}${topic.trim() ? ` · ${topic.trim()}` : ''}`
+                    : `Menambahkan ke: ${topic || 'Paket Terpilih'} (${resolvedKelasTarget})`}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Input Soal Asesmen Terstruktur
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Susun soal Asesmen Awal, Formatif, dan Sumatif secara manual atau tempel naskah soal sekaligus.
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={() => setIdentityExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-[#0f2942] bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap shrink-0"
+            >
+              {identityExpanded ? 'Ringkas' : 'Ubah'}
+              {identityExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tujuan Penyimpanan Paket
-              </label>
-              <select
-                value={targetMode}
-                onChange={(e) => handleSelectTargetPackage(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-              >
-                <option value="new">+ Buat Paket Asesmen Baru</option>
-                {myPackages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    Paket: {p.topic} ({p.kelasTarget})
-                  </option>
-                ))}
-              </select>
-            </div>
+          {identityExpanded && (
+            <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tujuan Penyimpanan Paket
+                </label>
+                <select
+                  value={targetMode}
+                  onChange={(e) => handleSelectTargetPackage(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                >
+                  <option value="new">+ Buat Paket Asesmen Baru</option>
+                  {myPackages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Paket: {p.topic} ({p.kelasTarget})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            {targetMode === 'new' && (
-              <>
-                <div className="sm:col-span-2 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Mata Pelajaran
-                    </label>
-                    <div className="inline-flex p-0.5 bg-slate-100 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => setSubjectInputMode('auto')}
-                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          subjectInputMode === 'auto'
-                            ? 'bg-white text-[#0f2942] shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Pilih Mapel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSubjectInputMode('manual')}
-                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          subjectInputMode === 'manual'
-                            ? 'bg-white text-[#0f2942] shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Mapel Baru
-                      </button>
-                    </div>
-                  </div>
-
-                  {subjectInputMode === 'auto' ? (
-                    <select
-                      value={selectedSubjectValue}
-                      onChange={(e) => setSelectedSubjectValue(e.target.value)}
-                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-                    >
-                      {db.subjects.map((s) => (
-                        <option key={s.id} value={`db:${s.id}`}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                      <input
-                        type="text"
-                        value={manualSubjectName}
-                        onChange={(e) => setManualSubjectName(e.target.value)}
-                        placeholder="Ketik nama mata pelajaran baru..."
-                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl"
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={manualSubjectCode}
-                          onChange={(e) => setManualSubjectCode(e.target.value)}
-                          placeholder="Kode (opsional)"
-                          className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-xl"
-                        />
-                        <input
-                          type="text"
-                          value={manualSubjectKelompok}
-                          onChange={(e) => setManualSubjectKelompok(e.target.value)}
-                          placeholder="Kelompok (Kejuruan/Umum)"
-                          className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl"
-                        />
+              {targetMode === 'new' && (
+                <>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Mata Pelajaran
+                      </label>
+                      <div className="inline-flex p-0.5 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setSubjectInputMode('auto')}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            subjectInputMode === 'auto'
+                              ? 'bg-white text-[#0f2942] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Pilih
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSubjectInputMode('manual')}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            subjectInputMode === 'manual'
+                              ? 'bg-white text-[#0f2942] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Baru
+                        </button>
                       </div>
                     </div>
-                  )}
-                </div>
 
-                <div className="sm:col-span-2 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Kelas / Fase Target
-                    </label>
-                    <div className="inline-flex p-0.5 bg-slate-100 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => setClassInputMode('select')}
-                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          classInputMode === 'select'
-                            ? 'bg-white text-[#0f2942] shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
+                    {subjectInputMode === 'auto' ? (
+                      <select
+                        value={selectedSubjectValue}
+                        onChange={(e) => setSelectedSubjectValue(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
                       >
-                        Pilih Kelas
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClassInputMode('manual')}
-                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          classInputMode === 'manual'
-                            ? 'bg-white text-[#0f2942] shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Kelas Baru
-                      </button>
-                    </div>
-                  </div>
-
-                  {classInputMode === 'select' ? (
-                    <select
-                      value={kelasTarget}
-                      onChange={(e) => setKelasTarget(e.target.value)}
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-                    >
-                      <optgroup label="Rombel Kelas Sekolah">
-                        {allClasses.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
+                        {db.subjects.map((s) => (
+                          <option key={s.id} value={`db:${s.id}`}>
+                            {s.name}
                           </option>
                         ))}
-                      </optgroup>
-                      <optgroup label="Lintas Rombel / Angkatan">
-                        <option value="Semua Kelas X">Semua Kelas X</option>
-                        <option value="Semua Kelas XI">Semua Kelas XI</option>
-                        <option value="Semua Kelas XII">Semua Kelas XII</option>
-                        <option value="Semua Kelas">Semua Kelas</option>
-                      </optgroup>
-                    </select>
-                  ) : (
+                      </select>
+                    ) : (
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <input
+                          type="text"
+                          value={manualSubjectName}
+                          onChange={(e) => setManualSubjectName(e.target.value)}
+                          placeholder="Nama mata pelajaran baru..."
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-xl"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={manualSubjectCode}
+                            onChange={(e) => setManualSubjectCode(e.target.value)}
+                            placeholder="Kode"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-xl"
+                          />
+                          <input
+                            type="text"
+                            value={manualSubjectKelompok}
+                            onChange={(e) => setManualSubjectKelompok(e.target.value)}
+                            placeholder="Kejuruan/Umum"
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Kelas / Fase Target
+                      </label>
+                      <div className="inline-flex p-0.5 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setClassInputMode('select')}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            classInputMode === 'select'
+                              ? 'bg-white text-[#0f2942] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Pilih
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClassInputMode('manual')}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            classInputMode === 'manual'
+                              ? 'bg-white text-[#0f2942] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Baru
+                        </button>
+                      </div>
+                    </div>
+
+                    {classInputMode === 'select' ? (
+                      <select
+                        value={kelasTarget}
+                        onChange={(e) => setKelasTarget(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                      >
+                        <optgroup label="Rombel Kelas Sekolah">
+                          {allClasses.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Lintas Rombel / Angkatan">
+                          <option value="Semua Kelas X">Semua Kelas X</option>
+                          <option value="Semua Kelas XI">Semua Kelas XI</option>
+                          <option value="Semua Kelas XII">Semua Kelas XII</option>
+                          <option value="Semua Kelas">Semua Kelas</option>
+                        </optgroup>
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={manualKelasTarget}
+                        onChange={(e) => setManualKelasTarget(e.target.value)}
+                        placeholder="Contoh: X TKJ 3"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Topik / Judul Materi
+                    </label>
                     <input
                       type="text"
-                      value={manualKelasTarget}
-                      onChange={(e) => setManualKelasTarget(e.target.value)}
-                      placeholder="Ketik kelas baru, misal: X TKJ 3"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-                    />
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Topik / Judul Materi
-                  </label>
-                  <input
-                    type="text"
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                    placeholder="Contoh: Konfigurasi VLAN"
-                    className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Durasi (Menit)
-                    </label>
-                    <input
-                      type="number"
-                      min={5}
-                      max={180}
-                      value={durationMinutes}
-                      onChange={(e) => setDurationMinutes(Number(e.target.value) || 30)}
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                      value={topic}
+                      onChange={(e) => setTopic(e.target.value)}
+                      placeholder="Contoh: Konfigurasi VLAN"
+                      className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Status
-                    </label>
-                    <select
-                      value={packageStatus}
-                      onChange={(e) => setPackageStatus(e.target.value as 'aktif' | 'draf')}
-                      className="w-full px-2.5 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-                    >
-                      <option value="aktif">Aktif</option>
-                      <option value="draf">Draf</option>
-                    </select>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Durasi (Menit)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={180}
+                        value={durationMinutes}
+                        onChange={(e) => setDurationMinutes(Number(e.target.value) || 30)}
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Status
+                      </label>
+                      <select
+                        value={packageStatus}
+                        onChange={(e) => setPackageStatus(e.target.value as 'aktif' | 'draf')}
+                        className="w-full px-2.5 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                      >
+                        <option value="aktif">Aktif</option>
+                        <option value="draf">Draf</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
+                </>
+              )}
 
-              </>
-            )}
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tujuan Pembelajaran (TP) — Acuan Penyusunan Soal
-              </label>
-              <textarea
-                rows={2}
-                value={learningObjectives}
-                onChange={(e) => setLearningObjectives(e.target.value)}
-                placeholder="Contoh: Murid mampu menganalisis konsep dan menerapkan langkah penyelesaian masalah sesuai standar kerja..."
-                className="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-              />
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tujuan Pembelajaran (TP)
+                </label>
+                <textarea
+                  rows={2}
+                  value={learningObjectives}
+                  onChange={(e) => setLearningObjectives(e.target.value)}
+                  placeholder="Contoh: Murid mampu menganalisis konsep dan menerapkan langkah penyelesaian masalah sesuai standar kerja..."
+                  className="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Menjadi acuan kompetensi paket sekaligus bahan utama jika menggunakan Generator AI.
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Input Mode Switcher: Form Satuan vs Tempel Soal Massal vs Generator AI */}
+        {/* Langkah 2: Susun Soal Asesmen */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-slate-900">Metode Input Soal</h3>
-            <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-xl gap-0.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">2. Susun Soal Asesmen</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {inputMode === 'form'
+                  ? 'Input butir soal satu per satu mulai dari Asesmen Awal, Formatif, hingga Sumatif.'
+                  : inputMode === 'bulk'
+                    ? 'Tempel banyak naskah soal sekaligus dari Word atau dokumen Anda.'
+                    : 'Buat rancangan otomatis berdasarkan Topik dan Tujuan Pembelajaran.'}
+              </p>
+            </div>
+            <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-xl gap-0.5 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setInputMode('form');
                   setFormError('');
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
                   inputMode === 'form'
                     ? 'bg-white text-[#0f2942] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1222,14 +1273,14 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   setInputMode('bulk');
                   setFormError('');
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
                   inputMode === 'bulk'
                     ? 'bg-white text-[#0f2942] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <ClipboardPaste className="w-3.5 h-3.5" />
-                Tempel Banyak Soal
+                Tempel Banyak
               </button>
               <button
                 type="button"
@@ -1237,7 +1288,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   setInputMode('ai');
                   setFormError('');
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
                   inputMode === 'ai'
                     ? 'bg-[#0f2942] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1252,52 +1303,49 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
           {inputMode === 'form' ? (
             <div className="space-y-4">
               {/* Stage Selector */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerStage('awal');
-                    setPointsValue(10);
-                    setFormError('');
-                  }}
-                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    composerStage === 'awal'
-                      ? 'bg-[#0f2942] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  1. Asesmen Awal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerStage('formatif');
-                    setPointsValue(20);
-                    setFormError('');
-                  }}
-                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    composerStage === 'formatif'
-                      ? 'bg-[#0f2942] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  2. Formatif
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerStage('sumatif');
-                    setPointsValue(20);
-                    setFormError('');
-                  }}
-                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    composerStage === 'sumatif'
-                      ? 'bg-[#0f2942] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  3. Sumatif
-                </button>
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => switchStage('awal')}
+                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
+                      composerStage === 'awal'
+                        ? 'bg-[#0f2942] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    1. Awal ({draftInitial.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchStage('formatif')}
+                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
+                      composerStage === 'formatif'
+                        ? 'bg-[#0f2942] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    2. Formatif ({formativeQuestions.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchStage('sumatif')}
+                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
+                      composerStage === 'sumatif'
+                        ? 'bg-[#0f2942] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    3. Sumatif ({draftSumatif.length})
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 px-1">
+                  {composerStage === 'awal'
+                    ? 'Tahap 1: Pemetaan kesiapan belajar murid sebelum materi inti (Pilihan Ganda Kunci atau Skala Bobot 1–3).'
+                    : composerStage === 'formatif'
+                      ? 'Tahap 2: Latihan soal bertahap serta studi kasus kontekstual, ceklis penilaian diri, dan refleksi.'
+                      : 'Tahap 3: Evaluasi penguasaan akhir dalam 5 bentuk soal dengan token pengaman ujian.'}
+                </p>
               </div>
 
               {composerStage === 'formatif' && (
@@ -1543,88 +1591,106 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                         </button>
                       </div>
 
-                      {optionsRows.map((opt, idx) => (
-                        <div key={opt.tempId} className="flex items-center gap-2">
-                          {!(composerStage === 'awal' && awalScoringMode === 'skala') && (
-                            <input
-                              type={
-                                composerStage !== 'awal' && questionType === 'pgk'
-                                  ? 'checkbox'
-                                  : 'radio'
-                              }
-                              name="composer-pg-correct"
-                              checked={opt.isCorrect}
-                              onChange={() => {
-                                if (composerStage !== 'awal' && questionType === 'pgk') {
-                                  setOptionsRows((prev) =>
-                                    prev.map((row) =>
-                                      row.tempId === opt.tempId
-                                        ? { ...row, isCorrect: !row.isCorrect }
-                                        : row
-                                    )
-                                  );
-                                } else {
-                                  setOptionsRows((prev) =>
-                                    prev.map((row) => ({
-                                      ...row,
-                                      isCorrect: row.tempId === opt.tempId,
-                                    }))
-                                  );
+                      {optionsRows.map((opt, idx) => {
+                        const isScaleMode = composerStage === 'awal' && awalScoringMode === 'skala';
+                        const isHighlighted = !isScaleMode && opt.isCorrect;
+                        return (
+                          <div
+                            key={opt.tempId}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-colors ${
+                              isHighlighted
+                                ? 'bg-emerald-50/70 border-emerald-200'
+                                : 'bg-transparent border-transparent'
+                            }`}
+                          >
+                            {!isScaleMode && (
+                              <input
+                                type={
+                                  composerStage !== 'awal' && questionType === 'pgk'
+                                    ? 'checkbox'
+                                    : 'radio'
                                 }
-                              }}
-                              className="w-4 h-4 accent-teal-600 shrink-0"
-                            />
-                          )}
-                          <span className="text-xs font-mono text-slate-400 w-5 shrink-0">
-                            {String.fromCharCode(65 + idx)}.
-                          </span>
-                          <input
-                            type="text"
-                            value={opt.text}
-                            onChange={(e) =>
-                              setOptionsRows((prev) =>
-                                prev.map((row) =>
-                                  row.tempId === opt.tempId ? { ...row, text: e.target.value } : row
-                                )
-                              )
-                            }
-                            placeholder={`Opsi ${String.fromCharCode(65 + idx)}`}
-                            className="flex-1 px-3 py-1.5 text-sm border border-slate-300 rounded-xl"
-                          />
-                          {composerStage === 'awal' && awalScoringMode === 'skala' && (
+                                name="composer-pg-correct"
+                                checked={opt.isCorrect}
+                                onChange={() => {
+                                  if (composerStage !== 'awal' && questionType === 'pgk') {
+                                    setOptionsRows((prev) =>
+                                      prev.map((row) =>
+                                        row.tempId === opt.tempId
+                                          ? { ...row, isCorrect: !row.isCorrect }
+                                          : row
+                                      )
+                                    );
+                                  } else {
+                                    setOptionsRows((prev) =>
+                                      prev.map((row) => ({
+                                        ...row,
+                                        isCorrect: row.tempId === opt.tempId,
+                                      }))
+                                    );
+                                  }
+                                }}
+                                className="w-4 h-4 accent-teal-600 shrink-0"
+                              />
+                            )}
+                            <span className="text-xs font-mono text-slate-500 w-5 shrink-0">
+                              {String.fromCharCode(65 + idx)}.
+                            </span>
                             <input
-                              type="number"
-                              min={0}
-                              max={10}
-                              value={opt.scaleScore}
+                              type="text"
+                              value={opt.text}
                               onChange={(e) =>
                                 setOptionsRows((prev) =>
                                   prev.map((row) =>
                                     row.tempId === opt.tempId
-                                      ? { ...row, scaleScore: Number(e.target.value) || 0 }
+                                      ? { ...row, text: e.target.value }
                                       : row
                                   )
                                 )
                               }
-                              title="Bobot kesiapan"
-                              className="w-14 px-2 py-1.5 text-xs font-mono text-center border border-slate-300 rounded-xl"
+                              placeholder={`Opsi ${String.fromCharCode(65 + idx)}`}
+                              className="flex-1 px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
                             />
-                          )}
-                          {optionsRows.length > 2 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setOptionsRows((prev) =>
-                                  prev.filter((row) => row.tempId !== opt.tempId)
-                                )
-                              }
-                              className="p-1.5 text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                            {isHighlighted && (
+                              <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap shrink-0">
+                                Kunci
+                              </span>
+                            )}
+                            {isScaleMode && (
+                              <input
+                                type="number"
+                                min={0}
+                                max={10}
+                                value={opt.scaleScore}
+                                onChange={(e) =>
+                                  setOptionsRows((prev) =>
+                                    prev.map((row) =>
+                                      row.tempId === opt.tempId
+                                        ? { ...row, scaleScore: Number(e.target.value) || 0 }
+                                        : row
+                                    )
+                                  )
+                                }
+                                title="Bobot kesiapan"
+                                className="w-14 px-2 py-2 text-xs font-mono text-center bg-white border border-slate-300 rounded-xl"
+                              />
+                            )}
+                            {optionsRows.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOptionsRows((prev) =>
+                                    prev.filter((row) => row.tempId !== opt.tempId)
+                                  )
+                                }
+                                className="p-2 text-slate-400 hover:text-rose-600 shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -1795,17 +1861,29 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 px-4 text-xs sm:text-sm font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Plus className="w-4 h-4 text-teal-300" />
-                    {composerStage === 'awal'
-                      ? 'Tambahkan Soal Awal ke Draft'
-                      : composerStage === 'formatif'
-                        ? 'Tambahkan Soal Formatif ke Draft'
-                        : 'Tambahkan Soal Sumatif ke Draft'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 py-2.5 px-4 min-h-[42px] text-xs sm:text-sm font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] rounded-xl inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4 text-teal-300" />
+                      {composerStage === 'awal'
+                        ? 'Tambahkan Soal Awal ke Draft'
+                        : composerStage === 'formatif'
+                          ? 'Tambahkan Soal Formatif ke Draft'
+                          : 'Tambahkan Soal Sumatif ke Draft'}
+                    </button>
+                    {promptText.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={resetQuestionFields}
+                        className="px-3.5 py-2.5 min-h-[42px] text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 </form>
               )}
             </div>
@@ -1819,12 +1897,17 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   </label>
                   <select
                     value={bulkStage}
-                    onChange={(e) => setBulkStage(e.target.value as 'awal' | 'formatif' | 'sumatif')}
+                    onChange={(e) => {
+                      const nextStage = e.target.value as 'awal' | 'formatif' | 'sumatif';
+                      setBulkStage(nextStage);
+                      setPreviewTab(nextStage);
+                      setBulkPoints(nextStage === 'awal' ? 10 : 20);
+                    }}
                     className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-xl"
                   >
-                    <option value="sumatif">3. Asesmen Sumatif (PG / PGK / Uraian)</option>
-                    <option value="formatif">2. Latihan Formatif (PG / PGK / Uraian)</option>
                     <option value="awal">1. Asesmen Awal (Pilihan Ganda)</option>
+                    <option value="formatif">2. Latihan Formatif (PG / PGK / Uraian)</option>
+                    <option value="sumatif">3. Asesmen Sumatif (PG / PGK / Uraian)</option>
                   </select>
                 </div>
                 <div>
@@ -2043,8 +2126,8 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
         </div>
       </div>
 
-      {/* Right Column: Live Draft Preview & Apply */}
-      <div className="lg:col-span-6 space-y-5">
+      {/* Right Column: Sticky Live Draft Preview & Apply */}
+      <div className="lg:col-span-6 space-y-4 lg:sticky lg:top-6">
         {/* Action Bar */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2053,12 +2136,12 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                 {totalDraftItems > 0 ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    Draft Soal Siap Disimpan
+                    Draft Soal Siap Disimpan ({totalDraftItems} item)
                   </>
                 ) : (
                   <>
                     <Layers className="w-4 h-4" />
-                    Daftar Draft Soal
+                    Pratinjau Draft Soal
                   </>
                 )}
               </p>
@@ -2098,38 +2181,51 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
-            {targetMode === 'new' ? (
-              <button
-                type="button"
-                disabled={totalDraftItems === 0}
-                onClick={handleApplyAsNewPackage}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 rounded-xl whitespace-nowrap"
-              >
-                <PlusCircle className="w-4 h-4" />
-                Simpan sebagai Paket Baru
-              </button>
-            ) : (
-              <>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-2">
+              {targetMode === 'new' ? (
                 <button
                   type="button"
                   disabled={totalDraftItems === 0}
-                  onClick={() => handleApplyToExistingPackage('append')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] disabled:opacity-50 rounded-xl whitespace-nowrap"
+                  onClick={handleApplyAsNewPackage}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 rounded-xl whitespace-nowrap"
                 >
                   <PlusCircle className="w-4 h-4" />
-                  Tambahkan ke Paket
+                  Simpan sebagai Paket Baru
                 </button>
-                <button
-                  type="button"
-                  disabled={totalDraftItems === 0}
-                  onClick={() => handleApplyToExistingPackage('replace')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 disabled:opacity-50 rounded-xl whitespace-nowrap"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  Ganti Isi Paket
-                </button>
-              </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={totalDraftItems === 0}
+                    onClick={() => handleApplyToExistingPackage('append')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] text-xs font-semibold text-white bg-[#0f2942] hover:bg-[#163a5c] disabled:opacity-50 rounded-xl whitespace-nowrap"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    Tambahkan ke Paket
+                  </button>
+                  <button
+                    type="button"
+                    disabled={totalDraftItems === 0}
+                    onClick={() => handleApplyToExistingPackage('replace')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 disabled:opacity-50 rounded-xl whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    Ganti Isi Paket
+                  </button>
+                </>
+              )}
+            </div>
+
+            {totalDraftItems > 0 && (
+              <button
+                type="button"
+                onClick={handleClearDraftBundle}
+                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Kosongkan
+              </button>
             )}
           </div>
         </div>
@@ -2139,60 +2235,69 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
           <button
             type="button"
             onClick={() => setPreviewTab('awal')}
-            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
               previewTab === 'awal'
                 ? 'bg-white text-[#0f2942] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Awal ({draftInitial.length})
+            1. Awal ({draftInitial.length})
           </button>
           <button
             type="button"
             onClick={() => setPreviewTab('formatif')}
-            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
               previewTab === 'formatif'
                 ? 'bg-white text-[#0f2942] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Formatif ({formativeQuestions.length})
+            2. Formatif ({formativeQuestions.length})
           </button>
           <button
             type="button"
             onClick={() => setPreviewTab('sumatif')}
-            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
               previewTab === 'sumatif'
                 ? 'bg-white text-[#0f2942] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Sumatif ({draftSumatif.length})
+            3. Sumatif ({draftSumatif.length})
           </button>
         </div>
 
-        {/* Preview Content */}
+        {/* Preview Content (Hairline dividers instead of nested bordered cards) */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
           {previewTab === 'awal' && (
             <>
               {draftInitial.length === 0 ? (
-                <div className="py-8 text-center space-y-2">
+                <div className="py-8 text-center space-y-3">
                   <FileText className="w-8 h-8 text-slate-300 mx-auto" />
-                  <p className="text-sm font-semibold text-slate-800">
-                    Belum ada butir Asesmen Awal
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Pilih tahap <strong>1. Asesmen Awal</strong> di panel kiri atau tempel banyak
-                    soal untuk menambahkan butir pemetaan kesiapan murid.
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-800">
+                      Belum ada butir Asesmen Awal
+                    </p>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                      Isi pertanyaan Pilihan Ganda di panel kiri untuk memetakan kesiapan belajar awal murid.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputMode('form');
+                      switchStage('awal');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f2942] bg-slate-100 hover:bg-slate-200 rounded-xl whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-teal-600" />
+                    Susun Asesmen Awal
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="divide-y divide-slate-200/80">
                   {draftInitial.map((q, idx) => (
-                    <div
-                      key={q.id}
-                      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                    >
+                    <div key={q.id} className="py-4 first:pt-0 last:pb-0 space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-mono font-bold text-[#0f2942]">
                           Awal #{idx + 1} · {q.correctOptionId ? 'PG Kunci' : 'PG Skala'}
@@ -2206,7 +2311,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                             onClick={() =>
                               setDraftInitial((prev) => prev.filter((item) => item.id !== q.id))
                             }
-                            className="text-rose-600 hover:text-rose-700"
+                            className="text-rose-600 hover:text-rose-700 p-1"
                             title="Hapus dari draft"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2247,145 +2352,154 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
           )}
 
           {previewTab === 'formatif' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               {!draftFormative.caseTitle &&
               !draftFormative.caseScenario &&
               !draftFormative.casePrompt &&
               draftFormative.checklistItems.length === 0 &&
               draftFormative.reflectionQuestions.length === 0 &&
               formativeQuestions.length === 0 ? (
-                <div className="py-8 text-center space-y-2">
+                <div className="py-8 text-center space-y-3">
                   <FileText className="w-8 h-8 text-slate-300 mx-auto" />
-                  <p className="text-sm font-semibold text-slate-800">
-                    Belum ada instrumen Formatif di draft
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Pilih tahap <strong>2. Formatif</strong> di panel kiri untuk menambahkan soal
-                    latihan formatif, studi kasus, ceklis penilaian diri, atau pertanyaan refleksi.
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-800">
+                      Belum ada instrumen Formatif di draft
+                    </p>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                      Tambahkan soal latihan formatif, studi kasus, ceklis penilaian diri, atau pertanyaan refleksi dari panel kiri.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputMode('form');
+                      switchStage('formatif');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f2942] bg-slate-100 hover:bg-slate-200 rounded-xl whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-teal-600" />
+                    Susun Soal Formatif
+                  </button>
                 </div>
               ) : (
                 <>
                   {formativeQuestions.length > 0 && (
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-slate-800">
-                          Soal Latihan Formatif ({formativeQuestions.length} butir ·{' '}
-                          <span className="font-mono tabular-nums text-teal-700">
-                            {totalFormativePoints} poin
-                          </span>
-                          )
-                        </p>
-                      </div>
-                      {formativeQuestions.map((q, idx) => (
-                        <div
-                          key={q.id}
-                          className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-mono font-bold text-[#0f2942]">
-                              Formatif #{idx + 1} · {getShortTypeLabel(q.type)}
-                            </span>
-                            <div className="flex items-center gap-3">
-                              <span className="font-mono font-semibold text-teal-700 tabular-nums">
-                                {q.points} poin
+                      <p className="text-xs font-bold text-slate-800">
+                        Soal Latihan Formatif ({formativeQuestions.length} butir ·{' '}
+                        <span className="font-mono tabular-nums text-teal-700">
+                          {totalFormativePoints} poin
+                        </span>
+                        )
+                      </p>
+                      <div className="divide-y divide-slate-200/80">
+                        {formativeQuestions.map((q, idx) => (
+                          <div key={q.id} className="py-4 first:pt-0 last:pb-0 space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-mono font-bold text-[#0f2942]">
+                                Formatif #{idx + 1} · {getShortTypeLabel(q.type)}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDraftFormative((prev) => ({
-                                    ...prev,
-                                    questions: (prev.questions || []).filter(
-                                      (item) => item.id !== q.id
-                                    ),
-                                  }))
-                                }
-                                className="text-rose-600 hover:text-rose-700"
-                                title="Hapus soal formatif"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex items-center gap-3">
+                                <span className="font-mono font-semibold text-teal-700 tabular-nums">
+                                  {q.points} poin
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftFormative((prev) => ({
+                                      ...prev,
+                                      questions: (prev.questions || []).filter(
+                                        (item) => item.id !== q.id
+                                      ),
+                                    }))
+                                  }
+                                  className="text-rose-600 hover:text-rose-700 p-1"
+                                  title="Hapus soal formatif"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                          <p className="text-sm font-semibold text-slate-900 whitespace-pre-line">
-                            {q.prompt}
-                          </p>
+                            <p className="text-sm font-semibold text-slate-900 whitespace-pre-line">
+                              {q.prompt}
+                            </p>
 
-                          {(q.type === 'pg' || q.type === 'pgk') && (
-                            <ul className="space-y-1 text-xs">
-                              {(q.options || []).map((opt, oIdx) => {
-                                const isCorrect =
-                                  q.type === 'pg'
-                                    ? q.correctOptionId === opt.id
-                                    : (q.correctOptionIds || []).includes(opt.id);
-                                return (
-                                  <li
-                                    key={opt.id}
-                                    className={
-                                      isCorrect
-                                        ? 'font-bold text-emerald-700'
-                                        : 'text-slate-600'
-                                    }
-                                  >
-                                    {String.fromCharCode(65 + oIdx)}. {opt.text}{' '}
-                                    {isCorrect ? '(Kunci Benar)' : ''}
+                            {(q.type === 'pg' || q.type === 'pgk') && (
+                              <ul className="space-y-1 text-xs">
+                                {(q.options || []).map((opt, oIdx) => {
+                                  const isCorrect =
+                                    q.type === 'pg'
+                                      ? q.correctOptionId === opt.id
+                                      : (q.correctOptionIds || []).includes(opt.id);
+                                  return (
+                                    <li
+                                      key={opt.id}
+                                      className={
+                                        isCorrect
+                                          ? 'font-bold text-emerald-700'
+                                          : 'text-slate-600'
+                                      }
+                                    >
+                                      {String.fromCharCode(65 + oIdx)}. {opt.text}{' '}
+                                      {isCorrect ? '(Kunci Benar)' : ''}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+
+                            {q.type === 'bsm' && (
+                              <ul className="space-y-1 text-xs text-slate-700">
+                                {(q.statements || []).map((st, sIdx) => (
+                                  <li key={st.id} className="flex items-center justify-between gap-2">
+                                    <span>
+                                      {sIdx + 1}. {st.text}
+                                    </span>
+                                    <span
+                                      className={`font-semibold shrink-0 ${
+                                        st.isTrue ? 'text-emerald-700' : 'text-rose-700'
+                                      }`}
+                                    >
+                                      {st.isTrue ? 'Benar' : 'Salah'}
+                                    </span>
                                   </li>
-                                );
-                              })}
-                            </ul>
-                          )}
+                                ))}
+                              </ul>
+                            )}
 
-                          {q.type === 'bsm' && (
-                            <ul className="space-y-1 text-xs text-slate-700">
-                              {(q.statements || []).map((st, sIdx) => (
-                                <li key={st.id} className="flex items-center justify-between gap-2">
-                                  <span>
-                                    {sIdx + 1}. {st.text}
-                                  </span>
-                                  <span
-                                    className={`font-semibold shrink-0 ${
-                                      st.isTrue ? 'text-emerald-700' : 'text-rose-700'
-                                    }`}
-                                  >
-                                    {st.isTrue ? 'Benar' : 'Salah'}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
+                            {q.type === 'jodoh' && (
+                              <ul className="space-y-1 text-xs text-slate-700">
+                                {(q.matchingPairs || []).map((mp, mIdx) => (
+                                  <li key={mp.id}>
+                                    {mIdx + 1}. <strong>{mp.leftText}</strong> ↔ {mp.rightText}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
 
-                          {q.type === 'jodoh' && (
-                            <ul className="space-y-1 text-xs text-slate-700">
-                              {(q.matchingPairs || []).map((mp, mIdx) => (
-                                <li key={mp.id}>
-                                  {mIdx + 1}. <strong>{mp.leftText}</strong> ↔ {mp.rightText}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-
-                          {q.type === 'uraian' && (
-                            <div className="text-xs text-slate-600 space-y-1">
-                              {q.keywords && q.keywords.length > 0 && (
-                                <p>
-                                  <span className="font-semibold">Kata kunci:</span>{' '}
-                                  <span className="font-mono">{q.keywords.join(', ')}</span>
-                                </p>
-                              )}
-                              {q.rubricHint && (
-                                <p>
-                                  <span className="font-semibold">Rubrik:</span> {q.rubricHint}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                            {q.type === 'uraian' && (
+                              <div className="text-xs text-slate-600 space-y-1">
+                                {q.keywords && q.keywords.length > 0 && (
+                                  <p>
+                                    <span className="font-semibold">Kata kunci:</span>{' '}
+                                    <span className="font-mono">{q.keywords.join(', ')}</span>
+                                  </p>
+                                )}
+                                {q.rubricHint && (
+                                  <p>
+                                    <span className="font-semibold">Rubrik:</span> {q.rubricHint}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
                   {(draftFormative.caseTitle || draftFormative.caseScenario || draftFormative.casePrompt) && (
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="pt-4 border-t border-slate-200/80 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-bold text-teal-700">Studi Kasus Kontekstual</p>
                         <button
@@ -2412,7 +2526,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                         </p>
                       )}
                       {draftFormative.casePrompt && (
-                        <p className="text-xs font-semibold text-slate-800 pt-2 border-t border-slate-200">
+                        <p className="text-xs font-semibold text-slate-800 pt-1">
                           Instruksi: {draftFormative.casePrompt}
                         </p>
                       )}
@@ -2420,15 +2534,15 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   )}
 
                   {draftFormative.checklistItems.length > 0 && (
-                    <div className="space-y-2">
+                    <div className="pt-4 border-t border-slate-200/80 space-y-2">
                       <p className="text-xs font-bold text-slate-800">
                         Ceklis Penilaian Diri ({draftFormative.checklistItems.length})
                       </p>
-                      <ul className="space-y-1.5 text-xs text-slate-700">
+                      <ul className="divide-y divide-slate-100 text-xs text-slate-700">
                         {draftFormative.checklistItems.map((c, idx) => (
                           <li
                             key={c.id}
-                            className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200"
+                            className="flex items-center justify-between gap-2 py-2"
                           >
                             <span>
                               {idx + 1}. {c.text}
@@ -2443,7 +2557,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                                   ),
                                 }))
                               }
-                              className="text-rose-600 hover:text-rose-700 shrink-0"
+                              className="text-rose-600 hover:text-rose-700 shrink-0 p-1"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2454,15 +2568,15 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                   )}
 
                   {draftFormative.reflectionQuestions.length > 0 && (
-                    <div className="space-y-2">
+                    <div className="pt-4 border-t border-slate-200/80 space-y-2">
                       <p className="text-xs font-bold text-slate-800">
                         Pertanyaan Jurnal Refleksi ({draftFormative.reflectionQuestions.length})
                       </p>
-                      <ul className="space-y-1.5 text-xs text-slate-700">
+                      <ul className="divide-y divide-slate-100 text-xs text-slate-700">
                         {draftFormative.reflectionQuestions.map((r, idx) => (
                           <li
                             key={r.id}
-                            className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200"
+                            className="flex items-center justify-between gap-2 py-2"
                           >
                             <span>
                               {idx + 1}. {r.question}
@@ -2477,7 +2591,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                                   ),
                                 }))
                               }
-                              className="text-rose-600 hover:text-rose-700 shrink-0"
+                              className="text-rose-600 hover:text-rose-700 shrink-0 p-1"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2494,23 +2608,32 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
           {previewTab === 'sumatif' && (
             <>
               {draftSumatif.length === 0 ? (
-                <div className="py-8 text-center space-y-2">
+                <div className="py-8 text-center space-y-3">
                   <FileText className="w-8 h-8 text-slate-300 mx-auto" />
-                  <p className="text-sm font-semibold text-slate-800">
-                    Belum ada soal Sumatif di draft
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Tambahkan soal Pilihan Ganda, PG Kompleks, Benar/Salah Majemuk, Menjodohkan, atau
-                    Uraian dari panel input di sebelah kiri.
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-800">
+                      Belum ada soal Sumatif di draft
+                    </p>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                      Tambahkan soal Pilihan Ganda, PG Kompleks, Benar/Salah Majemuk, Menjodohkan, atau Uraian dari panel kiri.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputMode('form');
+                      switchStage('sumatif');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0f2942] bg-slate-100 hover:bg-slate-200 rounded-xl whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-teal-600" />
+                    Susun Soal Sumatif
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="divide-y divide-slate-200/80">
                   {draftSumatif.map((q, idx) => (
-                    <div
-                      key={q.id}
-                      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                    >
+                    <div key={q.id} className="py-4 first:pt-0 last:pb-0 space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-mono font-bold text-[#0f2942]">
                           Soal #{idx + 1} · {getShortTypeLabel(q.type)}
@@ -2524,7 +2647,7 @@ Rubrik: Skor penuh jika menyebutkan pembatasan broadcast domain dan peningkatan 
                             onClick={() =>
                               setDraftSumatif((prev) => prev.filter((item) => item.id !== q.id))
                             }
-                            className="text-rose-600 hover:text-rose-700"
+                            className="text-rose-600 hover:text-rose-700 p-1"
                             title="Hapus soal"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
